@@ -413,10 +413,12 @@ jobs:
                   m = re.search(r'packed-switch\s+\S+,\s*(:\S+)', b)
                   if m:
                       payload = m.group(1)
-                      p = next((k for k,x in enumerate(lines) if x.strip() == payload), None)
+                      # Switch payload labels are method-local in Smali; never search
+                      # the entire file because identical labels recur in other methods.
+                      p = next((k for k,x in enumerate(block) if x.strip() == payload), None)
                       if p is not None:
                           base, labels = None, []
-                          for x in lines[p+1:]:
+                          for x in block[p+1:]:
                               z=x.strip().split()
                               if z and z[0] == '.packed-switch': base=int(z[1],16); continue
                               if '.end packed-switch' in x: break
