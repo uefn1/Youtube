@@ -328,6 +328,93 @@ jobs:
           PY
           cat analysis/SHORTS_NEXT_TRACE.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Focus playback callbacks and native feed controllers
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/followup/classes analysis/followup/methods
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/followup")
+          files = list(root.glob("smali*/**/*.smali"))
+
+          # Export complete classes for the exact callers discovered in the previous pass.
+          exact_classes = {"auon.smali", "auqg.smali", "auqp.smali", "auqb.smali",
+                           "mcb.smali", "ahwk.smali", "bkvw.smali", "buuf.smali",
+                           "atyq.smali", "adyx.smali", "ep.smali"}
+          for src in files:
+              if src.name in exact_classes:
+                  dst = out / "classes" / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+
+          # Only retain methods containing exact playback-state/end markers or
+          # explicit calls into the Shorts pager; cap output to avoid huge dumps.
+          markers = re.compile(
+              r"OnPlayerStateChangedParams|PlayerState;|MEDIA_ENGINE_PLAYER_STATE_ENDED|"
+              r"PLAYER_PLAYBACK_STATE_ENDED|VIDEO_ENDED|LIVE_PLAYER_STATE_ENDED|"
+              r"Lauuf;->am\(|Lauuf;->(?:an|Q|R)\(",
+              re.I)
+          selected = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if markers.search(body):
+                              selected.append((str(src.relative_to(root)), block[0][0],
+                                               block[-1][0], body))
+                          block = []
+          selected.sort(key=lambda x: (x[0], x[1]))
+          with (out / "methods" / "PLAYBACK_AND_PAGER_METHODS.txt").open("w") as fp:
+              for path, first, last, body in selected[:350]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Find likely native feed entry points by class descriptors and names.
+          feed_name = re.compile(
+              r"HomeFeedFragment|BrowseFragment|FeedFragment|HomeFragment|"
+              r"FeedController|HomeFeed|BrowseEndpoint|FeedRecyclerView", re.I)
+          feed_rows = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              matches = [(i, line.strip()) for i, line in enumerate(lines, 1)
+                         if feed_name.search(line)]
+              if matches:
+                  feed_rows.append((rel, matches[:20]))
+          with (out / "NATIVE_FEED_CANDIDATES.txt").open("w") as fp:
+              for path, matches in feed_rows[:300]:
+                  fp.write(f"\n===== {path} =====\n")
+                  for no, line in matches:
+                      fp.write(f"{no}: {line[:400]}\n")
+
+          (out / "FOLLOWUP_REPORT.md").write_text(
+              "# Follow-up targeted analysis\n\n"
+              f"- Smali files scanned: {len(files)}\n"
+              f"- Exact known classes copied: {sum(1 for p in (out/'classes').rglob('*.smali'))}\n"
+              f"- Methods with playback/pager markers: {len(selected)} "
+              f"(first {min(350, len(selected))} exported)\n"
+              f"- Feed candidate classes: {len(feed_rows)} "
+              "(first 300 exported)\n\n"
+              "Inspect PLAYBACK_AND_PAGER_METHODS.txt for actual state transitions and "
+              "pager invocation paths. Feed candidates are name/reference leads only.\n"
+          )
+          PY
+          cat analysis/followup/FOLLOWUP_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
