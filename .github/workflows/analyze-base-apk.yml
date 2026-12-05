@@ -644,6 +644,68 @@ jobs:
           print("\n".join(report))
           PY
 
+      - name: Trace Shorts player-state callback chain
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_origin")
+          out.mkdir(parents=True, exist_ok=True)
+          targets = {
+              "auqb.smali", "auuf.smali", "auon.smali", "auqp.smali"
+          }
+          patterns = [
+              re.compile(r"Laqvt;|Laqvu;|Laqvv;|Laqvw;"),
+              re.compile(r"Lauuf;->am\\("),
+              re.compile(r"PlayerState|PLAYER_STATE|STATE_ENDED|ENDED"),
+              re.compile(r"OnPlayerStateChanged|onPlayerStateChanged|onPlaybackStateChanged"),
+          ]
+          selected = []
+          all_callback_refs = []
+          for src in root.glob("smali*/**/*.smali"):
+              lines = src.read_text(errors="replace").splitlines()
+              rel = str(src.relative_to(root))
+              i = 0
+              while i < len(lines):
+                  if not lines[i].startswith(".method "):
+                      i += 1
+                      continue
+                  j = i + 1
+                  while j < len(lines) and not lines[j].startswith(".end method"):
+                      j += 1
+                  block = lines[i:j+1]
+                  body = "\\n".join(block)
+                  hits = [p.pattern for p in patterns if p.search(body)]
+                  if hits:
+                      record = f"===== {rel}:{i+1} {block[0]} =====\\n" + "\\n".join(
+                          f"{k+1}: {line}" for k,line in enumerate(block)
+                      ) + "\\n"
+                      if src.name in targets or "Laqvt;" in body or "Lauuf;->am(" in body:
+                          selected.append((rel, i+1, record))
+                      for k,line in enumerate(block):
+                          if "Laqvt;" in line or "Lauuf;->am(" in line:
+                              all_callback_refs.append(f"{rel}:{i+k+1}: {line.strip()}")
+                  i = j + 1
+          selected.sort(key=lambda x:(x[0],x[1]))
+          (out/"SHORTS_PLAYER_STATE_METHODS.txt").write_text(
+              "\\n".join(x[2] for x in selected)
+          )
+          (out/"SHORTS_CALLBACK_REFERENCE_INDEX.txt").write_text(
+              "\\n".join(sorted(set(all_callback_refs)))+"\\n"
+          )
+          report = [
+              "# Shorts player-state callback trace",
+              f"- Focused method bodies: {len(selected)}",
+              f"- Laqvt/Lauuf callback reference lines: {len(set(all_callback_refs))}",
+              "- Focus includes Shorts controller methods and player-state callback candidates.",
+              "- No Smali patch was applied."
+          ]
+          (out/"SHORTS_PLAYER_STATE_REPORT.md").write_text("\\n".join(report)+"\\n")
+          print("\\n".join(report))
+          PY
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
