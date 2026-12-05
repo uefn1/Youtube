@@ -247,6 +247,69 @@ jobs:
           print("\n".join(report))
           PY
 
+
+      - name: Trace lR and mL provider implementations
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_origin")
+          targets = ("lR", "mL")
+          field_refs = []
+          lapyl_provider_methods = []
+          bvjb_methods = []
+
+          for src in root.glob("smali*/**/*.smali"):
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              current = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      current = [(no, line)]
+                      continue
+                  if current:
+                      current.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in current)
+                          header = current[0][1]
+                          if any(f"Lidt;->{name}:Lbvjb;" in body for name in targets):
+                              field_refs.append((rel, current.copy()))
+                          if "Lbvjb;->pq()Ljava/lang/Object;" in body:
+                              if ("Lapyl;" in body or "Lapyl;" in header
+                                  or "new-instance" in body and "Lapyl;" in body):
+                                  lapyl_provider_methods.append((rel, current.copy()))
+                              bvjb_methods.append((rel, current.copy()))
+                          current = []
+
+          def write_rows(filename, rows):
+              with (out / filename).open("w") as fp:
+                  for path, block in rows:
+                      fp.write(f"\n===== {path}:{block[0][0]}-{block[-1][0]} =====\n")
+                      for no, line in block:
+                          fp.write(f"{no}: {line}\n")
+
+          write_rows("LR_ML_FIELD_REFERENCE_METHODS.txt", field_refs)
+          write_rows("LAPYL_PROVIDER_METHOD_CANDIDATES.txt", lapyl_provider_methods)
+
+          report = [
+              "# lR / mL provider implementation trace",
+              f"- Methods referencing idt.lR / idt.mL: {len(field_refs)}",
+              f"- bvjb.pq methods with Lapyl-related code: {len(lapyl_provider_methods)}",
+              f"- Total bvjb.pq methods: {len(bvjb_methods)}",
+              "Inspect field writes first to identify the concrete provider objects.",
+              "Then follow each provider's pq() implementation to its returned Lapyl instance.",
+              "No Smali patch was applied."
+          ]
+          (out / "LR_ML_PROVIDER_REPORT.md").write_text("\n".join(report) + "\n")
+          print("\n".join(report))
+          PY
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
