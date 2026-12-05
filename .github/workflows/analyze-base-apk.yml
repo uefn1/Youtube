@@ -392,103 +392,102 @@ jobs:
           root = Path("decoded-youtube")
           out = Path("analysis/laqoe_origin")
           out.mkdir(parents=True, exist_ok=True)
-          ids = root / "smali/ids.smali"
-          if not ids.exists():
-              ids = next(root.glob("smali*/ids.smali"))
+          def smali_file(name):
+              hits = list(root.glob(f"smali*/{name}.smali"))
+              if not hits:
+                  raise SystemExit(f"{name}.smali not found")
+              return hits[0]
 
-          lines = ids.read_text(errors="replace").splitlines()
-          targets = {
-              0x2b9: ("lR", "o"),
-              0x2e3: ("mL", "p"),
-          }
+          idt = smali_file("idt")
+          ids = smali_file("ids")
+          factory_lines = idt.read_text(errors="replace").splitlines()
+          dispatch_lines = ids.read_text(errors="replace").splitlines()
+          targets = {0x2b9: "lR", 0x2e3: "mL"}
           report = ["# Resolved provider factory branches"]
-          for value, (field, expected_method) in targets.items():
+          for value, field in targets.items():
               found = None
-              for i, line in enumerate(lines):
-                  if re.search(rf"const/(?:16|high16|4)\\s+\\w+,\\s+0x{value:x}\\b", line):
-                      window = "\\n".join(lines[max(0, i-4):i+5])
-                      if "Lids;-><init>(Lidt;I)V" in window:
+              for i, line in enumerate(factory_lines):
+                  parts = line.strip().split()
+                  if len(parts) >= 3 and parts[0] in ("const/4","const/16","const","const/high16"):
+                      try:
+                          number = int(parts[-1], 16)
+                      except ValueError:
+                          continue
+                      if number == value and any("Lids;-><init>(Lidt;I)V" in x for x in factory_lines[i+1:i+7]):
                           found = i
                           break
               if found is None:
-                  raise SystemExit(f"provider ID {value:#x} not found")
-              method_start = max(i for i in range(found + 1) if lines[i].startswith(".method "))
-              method_name = lines[method_start]
-              # Find the Lids dispatch method and switch whose range contains the ID.
-              candidates = []
-              for smali in ids.parent.glob("ids.smali"):
-                  pass
-              for i, line in enumerate(lines):
-                  if ".method private final " not in line or "()Ljava/lang/Object;" not in line:
+                  raise SystemExit(f"factory ID {value:#x} not found in {idt}")
+              method_start = max(i for i in range(found+1) if factory_lines[i].startswith(".method "))
+              factory_method = factory_lines[method_start].strip()
+
+              # Find methods that dispatch through a packed-switch payload.
+              dispatch_method = None
+              target_label = None
+              for i,line in enumerate(dispatch_lines):
+                  if not line.startswith(".method "):
                       continue
-                  j = next((k for k in range(i+1, len(lines)) if lines[k].startswith(".end method")), len(lines)-1)
-                  block = lines[i:j+1]
-                  base = None
+                  j = next((k for k in range(i+1,len(dispatch_lines)) if dispatch_lines[k].startswith(".end method")),len(dispatch_lines)-1)
+                  block = dispatch_lines[i:j+1]
                   for b in block:
-                      m = re.search(r"\\.packed-switch\\s+(0x[0-9a-fA-F]+)", b)
+                      m = re.search(r"packed-switch\\s+\\S+,\\s*(:\\S+)", b)
                       if m:
-                          base = int(m.group(1), 16)
+                          dispatch_method = (i,j,block)
+                          target_label = m.group(1)
                           break
-                  if base is not None and base <= value <= base + 255:
-                      candidates.append((lines[i], block, base))
-              chosen = next((x for x in candidates if expected_method in x[0]), None)
-              if chosen is None:
-                  # Method naming may differ across builds; use exact switch interval.
-                  chosen = next((x for x in candidates if x[2] <= value <= x[2] + 0x63), None)
-              if chosen is None:
-                  raise SystemExit(f"no switch branch found for {value:#x}")
-              signature, block, base = chosen
-              offset = value - base
-              payload = next((k for k,b in enumerate(block) if ".packed-switch" in b), None)
-              if payload is None:
-                  raise SystemExit(f"switch payload missing for {signature}")
+                  if dispatch_method:
+                      break
+              if not dispatch_method:
+                  raise SystemExit("No packed-switch dispatcher found in ids.smali")
+              # Payloads live outside the method body.
+              payload_at = next((k for k,b in enumerate(dispatch_lines) if b.strip() == target_label),None)
+              if payload_at is None:
+                  raise SystemExit(f"payload {target_label} not found")
+              base = None
               labels = []
-              for b in block[payload+1:]:
+              for b in dispatch_lines[payload_at+1:]:
+                  m = re.search(r"\\.packed-switch\\s+(0x[0-9a-fA-F]+)",b)
+                  if m:
+                      base = int(m.group(1),16)
+                      continue
                   if ".end packed-switch" in b:
                       break
-                  m = re.search(r"(:pswitch_[0-9a-fA-F]+)", b)
+                  m = re.search(r"(:pswitch_[0-9a-fA-F]+)",b)
                   if m:
                       labels.append(m.group(1))
-              if offset >= len(labels):
-                  raise SystemExit(f"switch offset {offset} outside {len(labels)} entries")
-              label = labels[offset]
-              branch_at = next(k for k,b in enumerate(block) if b.strip() == label)
-              branch_end = next((k for k in range(branch_at+1,len(block)) if block[k].strip().startswith(":pswitch_")), len(block))
+              if base is None or not (base <= value < base+len(labels)):
+                  raise SystemExit(f"ID {value:#x} not in packed-switch range base={base} entries={len(labels)}")
+              branch_label = labels[value-base]
+              method_i,method_j,block = dispatch_method
+              branch_at = next((k for k,b in enumerate(block) if b.strip()==branch_label),None)
+              if branch_at is None:
+                  raise SystemExit(f"branch {branch_label} not found in dispatcher method")
+              branch_end = next((k for k in range(branch_at+1,len(block)) if re.match(r"\\s*:pswitch_",block[k])),len(block))
               branch = block[branch_at:branch_end]
               report += [
-                  f"## {field} provider ID {value:#x}",
-                  f"- Factory constructor source: {ids.relative_to(root)}:{found+1}",
-                  f"- Dispatch method: {signature}",
-                  f"- Packed-switch base: {base:#x}; offset: {offset}; branch: {label}",
+                  f"## idt.{field} provider ID {value:#x}",
+                  f"- Factory: {factory_method} ({idt.relative_to(root)}:{found+1})",
+                  f"- Dispatcher: {block[0].strip()}",
+                  f"- Switch base: {base:#x}; offset: {value-base}; branch: {branch_label}",
                   "- Branch instructions:",
-                  *[f"  - {b.strip()}" for b in branch if b.strip() and not b.strip().startswith(".line")],
+                  *[f"  - {x.strip()}" for x in branch if x.strip() and not x.strip().startswith(".line")],
                   ""
               ]
-              (out / f"{field}_RESOLVED_BRANCH.txt").write_text("\\n".join(branch) + "\\n")
+              (out/f"{field}_RESOLVED_BRANCH.txt").write_text("\\n".join(branch)+"\\n")
 
-          # Extract exact Lapyl byte-array constructor and all methods in the class.
-          lapyl = next(root.glob("smali*/apyl.smali"))
-          (out / "LAPYL_CLASS_FULL.smali").write_text(lapyl.read_text(errors="replace"))
-          # Extract the static registration helper and every direct callsite.
-          helper_hits = []
-          call_hits = []
-          for smali in root.glob("smali*/*.smali"):
-              src = smali.read_text(errors="replace").splitlines()
-              for i, line in enumerate(src):
+          # Preserve the full Lapyl class and registration callsites for focused review.
+          lapyl = smali_file("apyl")
+          (out/"LAPYL_CLASS_FULL.smali").write_text(lapyl.read_text(errors="replace"))
+          hits = []
+          for src in root.glob("smali*/**/*.smali"):
+              data = src.read_text(errors="replace").splitlines()
+              for i,line in enumerate(data):
                   if "Laozg;->p(Lalth;Lapyl;)V" in line:
-                      lo, hi = max(0,i-18), min(len(src),i+12)
-                      call_hits.append(f"===== {smali.relative_to(root)}:{i+1} =====\\n" + "\\n".join(f"{n+1}: {src[n]}" for n in range(lo,hi)))
-                  if ".method" in line and " p(Lalth;Lapyl;)V" in line:
-                      j = next((k for k in range(i+1,len(src)) if src[k].startswith(".end method")),len(src)-1)
-                      helper_hits.append(f"===== {smali.relative_to(root)}:{i+1}-{j+1} =====\\n" + "\\n".join(f"{n+1}: {src[n]}" for n in range(i,j+1)))
-          (out / "AOZG_LAPYL_REGISTRATION.txt").write_text("\\n\\n".join(helper_hits + call_hits))
-          report += [
-              "## Additional trace",
-              "- LAPYL_CLASS_FULL.smali contains Lapyl constructors and dispatch methods.",
-              "- AOZG_LAPYL_REGISTRATION.txt contains the registration helper and its callsites.",
-              "- No Smali patch was applied."
-          ]
-          (out / "LAPYL_RESOLVED_REPORT.md").write_text("\\n".join(report) + "\\n")
+                      lo,hi=max(0,i-18),min(len(data),i+13)
+                      hits.append(f"===== {src.relative_to(root)}:{i+1} =====\\n"+"\\n".join(f"{n+1}: {data[n]}" for n in range(lo,hi)))
+          (out/"AOZG_LAPYL_REGISTRATION.txt").write_text("\\n\\n".join(hits))
+          report += ["## Registration callsites",f"- Direct calls found: {len(hits)}","- No Smali patch was applied."]
+          (out/"LAPYL_RESOLVED_REPORT.md").write_text("\\n".join(report)+"\\n")
           print("\\n".join(report))
           PY
 
