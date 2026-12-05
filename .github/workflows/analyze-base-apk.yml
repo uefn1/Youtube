@@ -24,17 +24,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Verify preinstalled Android SDK
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-        run: |
-          set -euo pipefail
-          echo "Android SDK: $ANDROID_HOME"
-          test -d "$ANDROID_HOME/build-tools"
-          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          test -x "$BUILD_TOOLS/aapt"
-          "$BUILD_TOOLS/aapt" version
       - name: Download and verify base APK
         env:
           APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
@@ -55,13 +44,10 @@ jobs:
 
       - name: Decode APK and inspect app structure
         env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
           APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
         run: |
           set -euo pipefail
           mkdir -p analysis
-          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          "$BUILD_TOOLS/aapt" dump badging youtube-base.apk > analysis/badging.txt
           java -Xmx5g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
           {
             echo "# Base APK analysis"
@@ -71,9 +57,8 @@ jobs:
             echo "- APK size: $(du -h youtube-base.apk | cut -f 1)"
             echo
             echo "## Package and version"
-            grep -m 1 "^package:" analysis/badging.txt || true
-            grep -m 1 "^sdkVersion:" analysis/badging.txt || true
-            grep -m 1 "^targetSdkVersion:" analysis/badging.txt || true
+            grep -m 1 -E 'package:|versionName|versionCode' decoded-youtube/apktool.yml || true
+            grep -m 1 -E 'package=|versionName|versionCode' decoded-youtube/AndroidManifest.xml || true
             echo
             echo "## DEX files"
             unzip -Z1 youtube-base.apk | grep -E '^classes([0-9]+)?\.dex$' || true
@@ -87,9 +72,8 @@ jobs:
             echo "## Candidate identifiers (Shorts/feed/player/scroll/navigation)"
             grep -RniE 'shorts|reel|feed|player|scroll|swipe|next.?video|recycler|viewpager' \
               decoded-youtube/smali* decoded-youtube/res 2>/dev/null \
-              | sed 's#decoded-youtube/##' | head -n 300 || true
+              | sed 's#decoded-youtube/##' | awk 'NR <= 300' || true
           } > analysis/REPORT.md
-          cp analysis/badging.txt analysis/
           echo "APK decoded successfully." >> "$GITHUB_STEP_SUMMARY"
           cat analysis/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -97,6 +81,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: youtube-21-49-124-analysis
-          path: analysis/
+          path: analysis/REPORT.md
           if-no-files-found: error
           retention-days: 14
