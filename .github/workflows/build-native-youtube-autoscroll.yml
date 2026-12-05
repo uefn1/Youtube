@@ -1,0 +1,205 @@
+name: Build Native YouTube Auto-Next APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-native-youtube-autoscroll.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: youtube-native-autoscroll-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download and verify official YouTube APK
+        env:
+          APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
+          EXPECTED_SHA256: 57ee5cb287dc7080ec93063e97cb6484d0bcfb177e74cb31ef9bda44d47ab45f
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors "$APK_URL" -o youtube-base.apk
+          echo "$EXPECTED_SHA256  youtube-base.apk" | sha256sum --check
+
+      - name: Install Apktool
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors             https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar             -o apktool.jar
+          java -jar apktool.jar --version
+
+      - name: Decode official YouTube APK
+        run: |
+          set -euo pipefail
+          java -Xmx6g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
+          test -f decoded-youtube/smali_classes6/auqa.smali
+
+      - name: Patch Shorts ENDED event with next-page fallback
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("decoded-youtube/smali_classes6/auqa.smali")
+          source = path.read_text()
+          start_marker = ".method public final a(Lasms;)V"
+          start = source.find(start_marker)
+          if start < 0:
+              raise SystemExit("Shorts event handler Lauqa.a(Lasms;)V not found")
+          end_marker = ".end method"
+          end = source.find(end_marker, start)
+          if end < 0:
+              raise SystemExit("Shorts event handler end marker not found")
+          end += len(end_marker)
+          method = source[start:end]
+
+          if "AUTO_NEXT_FALLBACK" in method:
+              raise SystemExit("Auto-next patch marker already exists; refusing duplicate patch")
+          if method.count(".locals 6") != 1:
+              raise SystemExit("Unexpected local register layout")
+          transition = "invoke-virtual {p0, p1}, Lauon;->d(Lauue;)I"
+          if method.count(transition) != 2:
+              raise SystemExit("Expected exactly two existing CPN/watch-next transition calls")
+
+          # v6: incoming event is ENDED (state id 7).
+          # v7: existing YouTube transition branch has already requested navigation.
+          method = method.replace(".locals 6", ".locals 8", 1)
+
+          init = "    iput-object v0, p0, Lauqa;->a:Lj$/util/Optional;"
+          if method.count(init) != 1:
+              raise SystemExit("Could not find event-handler initialization")
+          method = method.replace(
+              init,
+              init + "\n"
+              "    # AUTO_NEXT_FALLBACK: event and existing-navigation guards\n"
+              "    const/4 v6, 0x0\n"
+              "    const/4 v7, 0x0",
+              1,
+          )
+
+          state_read = "    iget v1, p1, Lasms;->a:I"
+          if method.count(state_read) != 1:
+              raise SystemExit("Could not find player-state read")
+          method = method.replace(
+              state_read,
+              state_read + "\n"
+              "    const/4 v2, 0x7\n"
+              "    if-ne v1, v2, :auto_next_state_checked\n"
+              "    const/4 v6, 0x1\n"
+              ":auto_next_state_checked",
+              1,
+          )
+
+          method = method.replace(
+              transition,
+              "const/4 v7, 0x1\n    " + transition,
+          )
+
+          common_exit = "    :cond_8\n    :goto_1\n    return-void"
+          if method.count(common_exit) != 1:
+              raise SystemExit("Could not locate common event-handler exit")
+          method = method.replace(
+              common_exit,
+              "    :cond_8\n"
+              "    :goto_1\n"
+              "    # AUTO_NEXT_FALLBACK: only ENDED, only when native routing did not run\n"
+              "    if-eqz v6, :auto_next_done\n"
+              "    if-nez v7, :auto_next_done\n"
+              "    invoke-virtual {v0}, Lauqb;->ac()V\n"
+              "    :auto_next_done\n"
+              "    return-void",
+              1,
+          )
+
+          path.write_text(source[:start] + method + source[end:])
+
+          assert "const/4 v6, 0x1" in method
+          assert method.count("const/4 v7, 0x1") == 2
+          assert "invoke-virtual {v0}, Lauqb;->ac()V" in method
+          assert "if-eqz v6, :auto_next_done" in method
+          print("Patched: ENDED (7) -> existing CPN/watch-next route, otherwise Lauqb.ac() -> Lauuf.am().")
+          PY
+
+      - name: Rebuild APK with Apktool
+        run: |
+          set -euo pipefail
+          java -Xmx6g -jar apktool.jar b decoded-youtube -o youtube-autoscroll-unsigned.apk --use-aapt2
+          test -s youtube-autoscroll-unsigned.apk
+          unzip -t youtube-autoscroll-unsigned.apk >/dev/null
+
+      - name: Locate Android SDK signing tools
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          find "$SDK_ROOT/build-tools" -type f \( -name apksigner -o -name zipalign -o -name aapt \) -print 2>/dev/null || true
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -type f -name zipalign 2>/dev/null | sort -V | tail -n 1)"
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ -z "$ZIPALIGN" ] || [ -z "$AAPT" ]; then
+            echo "Android build-tools missing from $SDK_ROOT"
+            exit 1
+          fi
+          echo "APKSIGNER=$APKSIGNER" >> "$GITHUB_ENV"
+          echo "ZIPALIGN=$ZIPALIGN" >> "$GITHUB_ENV"
+          echo "AAPT=$AAPT" >> "$GITHUB_ENV"
+
+      - name: Align and sign APK
+        env:
+          KEYSTORE_PASSWORD: youtube-autoscroll-keystore
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -noprompt -v             -keystore youtube-autoscroll-signing.jks             -storepass "$KEYSTORE_PASSWORD"             -keypass "$KEYSTORE_PASSWORD"             -alias youtube-autoscroll             -dname "CN=YouTube Auto Next, OU=Personal Build, O=Local, C=JP"             -keyalg RSA -keysize 2048 -validity 10000
+          "$ZIPALIGN" -f -p 4 youtube-autoscroll-unsigned.apk youtube-autoscroll-aligned.apk
+          "$APKSIGNER" sign             --ks youtube-autoscroll-signing.jks             --ks-key-alias youtube-autoscroll             --ks-pass "pass:$KEYSTORE_PASSWORD"             --key-pass "pass:$KEYSTORE_PASSWORD"             --out youtube-autoscroll.apk youtube-autoscroll-aligned.apk
+          "$APKSIGNER" verify --verbose --print-certs youtube-autoscroll.apk
+
+      - name: Verify final APK
+        run: |
+          set -euo pipefail
+          test -s youtube-autoscroll.apk
+          unzip -t youtube-autoscroll.apk >/dev/null
+          "$AAPT" dump badging youtube-autoscroll.apk | head -n 10
+          "$AAPT" dump badging youtube-autoscroll.apk | grep -F "package: name='com.google.android.youtube'"
+          sha256sum youtube-autoscroll.apk
+          ls -lh youtube-autoscroll.apk
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-native-autoscroll-apk
+          path: youtube-autoscroll.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: native-autoscroll-${{ github.run_number }}
+          name: Native YouTube Auto-Next ${{ github.run_number }}
+          body: |
+            Rebuilt from the SHA256-verified YouTube 21.49.124 base APK.
+
+            Shorts state id 7 (ENDED) invokes the native next-Shorts transition if the existing CPN/watch-next navigation did not already run.
+
+            Package: com.google.android.youtube
+            This APK is re-signed with a generated personal key, not Google's official key.
+            Uninstall the official YouTube app before installing if Android rejects the signature mismatch.
+            The signing key is not included in the release; a later build with a new key will require uninstalling this build first.
+          files: youtube-autoscroll.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
