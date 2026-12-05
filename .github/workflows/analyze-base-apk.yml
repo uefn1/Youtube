@@ -310,6 +310,78 @@ jobs:
           print("\n".join(report))
           PY
 
+      - name: Resolve lR and mL factory dispatch
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_origin")
+          targets = ("smali/ids.smali", "smali/bviw.smali", "smali/idt.smali")
+
+          for rel in targets:
+              src = root / rel
+              if not src.exists():
+                  matches = list(root.glob("smali*/" + Path(rel).name))
+                  if not matches:
+                      print(f"Missing source: {rel}")
+                      continue
+                  src = matches[0]
+              lines = src.read_text(errors="replace").splitlines()
+              rows = []
+              i = 0
+              while i < len(lines):
+                  if not lines[i].startswith(".method "):
+                      i += 1
+                      continue
+                  j = i + 1
+                  while j < len(lines) and not lines[j].startswith(".end method"):
+                      j += 1
+                  block = lines[i:j + 1]
+                  body = "\n".join(block)
+                  keep = False
+                  if Path(rel).name == "ids.smali":
+                      keep = ("<init>(Lidt;I)V" in body
+                              or "pq()Ljava/lang/Object;" in body
+                              or "0x2b9" in body or "0x2e3" in body
+                              or "packed-switch" in body or "sparse-switch" in body)
+                  elif Path(rel).name == "bviw.smali":
+                      keep = "Lbvjb;" in body
+                  else:
+                      keep = ("->lR:Lbvjb;" in body or "->mL:Lbvjb;" in body)
+                  if keep:
+                      rows.append((i + 1, j + 1, block))
+                  i = j + 1
+
+              filename = Path(rel).stem.upper() + "_TARGETED_METHODS.txt"
+              with (out / filename).open("w") as fp:
+                  fp.write(f"Source: {src.relative_to(root)}\n")
+                  for first, last, block in rows:
+                      fp.write(f"\n===== {src.relative_to(root)}:{first}-{last} =====\n")
+                      fp.write("\n".join(f"{n}: {line}" for n, line in enumerate(block, first)) + "\n")
+                  if Path(rel).name == "ids.smali":
+                      for i, line in enumerate(lines):
+                          if ".packed-switch" in line or ".sparse-switch" in line:
+                              j = i + 1
+                              while j < len(lines) and ".end " not in lines[j]:
+                                  j += 1
+                              fp.write(f"\n===== switch payload {i+1}-{min(j+1,len(lines))} =====\n")
+                              fp.write("\n".join(f"{n+1}: {lines[n]}" for n in range(i, min(j+1, len(lines)))) + "\n")
+
+          report = [
+              "# lR / mL factory dispatch trace",
+              "- idt.lR provider ID: 0x2b9 (697)",
+              "- idt.mL provider ID: 0x2e3 (739)",
+              "- IDS_TARGETED_METHODS.txt: provider dispatcher and switch payloads",
+              "- BVIW_TARGETED_METHODS.txt: provider wrapper/delegation methods",
+              "- IDT_TARGETED_METHODS.txt: field assignments",
+              "- No Smali patch was applied."
+          ]
+          (out / "LR_ML_DISPATCH_REPORT.md").write_text("\n".join(report) + "\n")
+          print("\n".join(report))
+          PY
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
