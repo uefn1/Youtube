@@ -1,0 +1,93 @@
+name: Analyze Base YouTube APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/analyze-base-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android build tools
+        uses: android-actions/setup-android@v3
+
+      - name: Download and verify base APK
+        env:
+          APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
+          EXPECTED_SHA256: 57ee5cb287dc7080ec93063e97cb6484d0bcfb177e74cb31ef9bda44d47ab45f
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors "$APK_URL" -o youtube-base.apk
+          echo "$EXPECTED_SHA256  youtube-base.apk" | sha256sum --check
+          ls -lh youtube-base.apk
+
+      - name: Install Apktool
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 \
+            https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar \
+            -o apktool.jar
+          java -jar apktool.jar --version
+
+      - name: Decode APK and inspect app structure
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          set -euo pipefail
+          mkdir -p analysis
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/aapt" dump badging youtube-base.apk > analysis/badging.txt
+          java -Xmx5g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
+          {
+            echo "# Base APK analysis"
+            echo
+            echo "- Source: $APK_URL"
+            echo "- SHA-256: $(sha256sum youtube-base.apk | cut -d ' ' -f 1)"
+            echo "- APK size: $(du -h youtube-base.apk | cut -f 1)"
+            echo
+            echo "## Package and version"
+            grep -m 1 "^package:" analysis/badging.txt || true
+            grep -m 1 "^sdkVersion:" analysis/badging.txt || true
+            grep -m 1 "^targetSdkVersion:" analysis/badging.txt || true
+            echo
+            echo "## DEX files"
+            unzip -Z1 youtube-base.apk | grep -E '^classes([0-9]+)?\.dex$' || true
+            echo
+            echo "## Decoded code/resource counts"
+            printf 'Smali files: '
+            find decoded-youtube -type f -name '*.smali' | wc -l
+            printf 'Resource XML files: '
+            find decoded-youtube/res -type f -name '*.xml' 2>/dev/null | wc -l
+            echo
+            echo "## Candidate identifiers (Shorts/feed/player/scroll/navigation)"
+            grep -RniE 'shorts|reel|feed|player|scroll|swipe|next.?video|recycler|viewpager' \
+              decoded-youtube/smali* decoded-youtube/res 2>/dev/null \
+              | sed 's#decoded-youtube/##' | head -n 300 || true
+          } > analysis/REPORT.md
+          cp analysis/badging.txt analysis/
+          echo "APK decoded successfully." >> "$GITHUB_STEP_SUMMARY"
+          cat analysis/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload analysis report
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-21-49-124-analysis
+          path: analysis/
+          if-no-files-found: error
+          retention-days: 14
