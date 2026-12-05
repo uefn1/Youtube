@@ -410,7 +410,7 @@ jobs:
               j = next((k for k in range(i+1, len(lines)) if lines[k].startswith('.end method')), len(lines)-1)
               block = lines[i:j+1]
               for b in block:
-                  m = re.search(r'packed-switch\\s+\\S+,\\s*(:\\S+)', b)
+                  m = re.search(r'packed-switch\s+\S+,\s*(:\S+)', b)
                   if m:
                       payload = m.group(1)
                       p = next((k for k,x in enumerate(lines) if x.strip() == payload), None)
