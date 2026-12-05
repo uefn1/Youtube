@@ -459,8 +459,49 @@ jobs:
                   if 'Laozg;->p(Lalth;Lapyl;)V' in line:
                       lo,hi=max(0,n-18),min(len(data),n+13)
                       calls.append(f'===== {src.relative_to(root)}:{n+1} =====\n'+'\n'.join(f'{k+1}: {data[k]}' for k in range(lo,hi)))
-          (out/'AOZG_LAPYL_REGISTRATION.txt').write_text('\n\n'.join(calls))
-          report += ['## Registration callsites',f'- Direct calls found: {len(calls)}','- No Smali patch was applied.']
+          (out/'AOZG_LAPYL_REGISTRATION.txt').write_text('\\n\\n'.join(calls))
+
+          # Resolve the registration implementation and all allocations of
+          # the Lapyl([B) variant created by provider ID 0x2b9.
+          aozg=smali_file('aozg')
+          aozg_lines=aozg.read_text(errors='replace').splitlines()
+          method_blocks=[]
+          i=0
+          while i < len(aozg_lines):
+              if not aozg_lines[i].startswith('.method '):
+                  i += 1
+                  continue
+              j=i+1
+              while j < len(aozg_lines) and not aozg_lines[j].startswith('.end method'):
+                  j += 1
+              block=aozg_lines[i:j+1]
+              if 'p(Lalth;Lapyl;)V' in block[0]:
+                  method_blocks.append((i+1,block))
+              i=j+1
+          (out/'AOZG_REGISTRATION_METHOD.smali').write_text(
+              '\\n\\n'.join('\\n'.join(f'{n+k}: {x}' for k,x in enumerate(block)) for n,block in method_blocks)+'\\n')
+
+          allocs=[]
+          for src in root.glob('smali*/**/*.smali'):
+              data=src.read_text(errors='replace').splitlines()
+              i=0
+              while i < len(data):
+                  if not data[i].startswith('.method '):
+                      i += 1
+                      continue
+                  j=i+1
+                  while j < len(data) and not data[j].startswith('.end method'):
+                      j += 1
+                  block=data[i:j+1]
+                  if any('Lapyl;-><init>([B)V' in x for x in block):
+                      allocs.append(f'===== {src.relative_to(root)}:{i+1}-{j+1} =====\\n'+'\\n'.join(f'{k+1}: {x}' for k,x in enumerate(block) if 'Lapyl' in x or 'new-instance' in x or 'invoke-direct' in x or 'move-result' in x or x.startswith('.method')))
+                  i=j+1
+          (out/'LAPYL_BYTE_ARRAY_CONSTRUCTOR_CALLS.txt').write_text('\\n\\n'.join(allocs)+'\\n')
+
+          report += ['## Registration callsites',f'- Direct calls found: {len(calls)}',
+                     f'- Registration implementation methods: {len(method_blocks)}',
+                     f'- Lapyl([B) constructor callsite methods: {len(allocs)}',
+                     '- No Smali patch was applied.']
           (out/'LAPYL_RESOLVED_REPORT.md').write_text('\n'.join(report)+'\n')
           print('\n'.join(report))
           PY
