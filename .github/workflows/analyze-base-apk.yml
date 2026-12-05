@@ -188,7 +188,7 @@ jobs:
           event_patterns = {
               "REEL_PLAYER_VIEW": re.compile(r"ReelPlayerView"),
               "REEL_END_EVENTS": re.compile(r"onPlaybackEnded|onVideoEnded|VIDEO_ENDED|STATE_ENDED|PLAYER_STATE_ENDED|onPlayerStateChanged|onPlaybackStateChanged", re.I),
-              "REEL_PAGER_NAV": re.compile(r"scrollToPosition|smoothScrollToPosition|setCurrentItem|scrollBy\\(", re.I),
+              "REEL_PAGER_NAV": re.compile(r"scrollToPosition|smoothScrollToPosition|setCurrentItem|scrollBy\(", re.I),
               "REEL_CLASS_REFS": re.compile(r"Laupa;|Lauqb;"),
           }
           for label, pattern in event_patterns.items():
