@@ -139,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --location --retry 5 --retry-all-errors \
-            https://github.com/JesusFreke/smali/releases/download/v2.5.2/smali-2.5.2.jar \
+            https://bitbucket.org/JesusFreke/smali/downloads/smali-2.5.2.jar \
             -o smali.jar
           java -jar smali.jar assemble --help >/dev/null
 
