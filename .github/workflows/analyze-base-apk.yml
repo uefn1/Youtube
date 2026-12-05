@@ -865,6 +865,95 @@ jobs:
           PY
           cat analysis/reel_engine/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Resolve concrete player factory and playback event interfaces
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/player_factory
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/player_factory")
+          files = list(root.glob("smali*/**/*.smali"))
+          targets = {"bxg.smali", "aquq.smali", "aqvu.smali", "aqvt.smali",
+                     "aqvw.smali", "aqvx.smali", "aqav.smali", "atln.smali",
+                     "PlayerView.smali", "ReelPlayerView.smali"}
+          selected = [p for p in files if p.name in targets]
+          for src in selected:
+              dst = out / "classes" / src.relative_to(root)
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_text(src.read_text(errors="replace"))
+
+          # Enumerate real concrete classes implementing either player contract.
+          impl_rows = []
+          event_rows = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              header = "\n".join(lines[:30])
+              if re.search(r"^\.class .* (?!interface).*", lines[0] if lines else "") and (
+                  re.search(r"^\.implements Laquq$", header, re.M) or
+                  re.search(r"^\.implements Laqvu$", header, re.M)
+              ):
+                  impl_rows.append(f"{src.relative_to(root)}: " +
+                                   " | ".join(x.strip() for x in lines[:12] if x.startswith((".class", ".super", ".implements"))))
+              for no, line in enumerate(lines, 1):
+                  if re.search(r"invoke-(?:interface|virtual).*?(?:Laquq|Laqvu|Laqvt|Laqvw|Laqvx);->", line):
+                      event_rows.append(f"{src.relative_to(root)}:{no}: {line.strip()[:400]}")
+
+          (out / "CONCRETE_PLAYER_TYPES.txt").write_text("\n".join(impl_rows) + "\n")
+          (out / "PLAYER_EVENT_INTERFACE_CALLS.txt").write_text("\n".join(event_rows) + "\n")
+
+          # Export full methods for factory creation and the player listener
+          # attachment points, including all methods with player contracts.
+          method_rows = []
+          for src in selected:
+              lines = src.read_text(errors="replace").splitlines()
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"Laquq;|Laqvu;|Laqvt;|Laqvw;|Laqvx;|PlayerState|OnPlayer|Playback|Ended|aB\(Landroid/content/Context;", body, re.I):
+                              method_rows.append((str(src.relative_to(root)), block[0][0],
+                                                  block[-1][0], body))
+                          block = []
+
+          with (out / "PLAYER_FACTORY_METHODS.txt").open("w") as fp:
+              for path, first, last, body in method_rows:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Reverse references to all player event interface types.
+          refs = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              for no, line in enumerate(lines, 1):
+                  if any(x in line for x in ("Laqvt;", "Laqvw;", "Laqvx;", "Laqvu;")):
+                      refs.append(f"{src.relative_to(root)}:{no}: {line.strip()[:400]}")
+          (out / "EVENT_TYPE_REFS.txt").write_text("\n".join(refs) + "\n")
+
+          report = ["# Concrete player factory trace", "",
+                    f"- Smali files scanned: {len(files)}",
+                    f"- Candidate concrete player classes: {len(impl_rows)}",
+                    f"- Player event interface call sites: {len(event_rows)}",
+                    f"- Player factory/interface methods exported: {len(method_rows)}",
+                    f"- Event interface type references: {len(refs)}", "",
+                    "Important: interfaces extending Laquq are not concrete player implementations.",
+                    "Trace bxg.aB(Context) and its returned concrete class before identifying playback end."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/player_factory/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
