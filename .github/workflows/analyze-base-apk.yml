@@ -415,6 +415,95 @@ jobs:
           PY
           cat analysis/followup/FOLLOWUP_REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Trace player-state event subscriptions and Shorts owners
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/event_trace
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/event_trace")
+          files = list(root.glob("smali*/**/*.smali"))
+          patterns = {
+              "PLAYER_STATE_PARAMS_REFS": re.compile(r"OnPlayerStateChangedParams"),
+              "PLAYER_STATE_LISTENER_REFS": re.compile(r"onPlayerStateChanged|PlayerStateChanged|PLAYER_STATE_CHANGED"),
+              "AHWK_REFS": re.compile(r"Lahwk;|new-instance [vp0-9]+, Lahwk;"),
+              "SHORTS_CONTROLLER_REFS": re.compile(r"Lauqb;|Lauuf;|Lauon;|Lauue;"),
+              "PLAYER_EVENT_REGISTRATION": re.compile(
+                  r"add.*Listener|register.*Listener|subscribe|observe|addObserver|"
+                  r"set.*Callback|add.*Callback|register.*Callback", re.I),
+          }
+          for label, pat in patterns.items():
+              rows=[]
+              for src in files:
+                  try: lines=src.read_text(errors="replace").splitlines()
+                  except OSError: continue
+                  rel=str(src.relative_to(root))
+                  for no,line in enumerate(lines,1):
+                      if pat.search(line):
+                          rows.append(f"{rel}:{no}: {line.strip()[:450]}")
+              (out/f"{label}.txt").write_text("\n".join(rows[:5000])+"\n")
+
+          # Extract exact methods that construct or register the state callback,
+          # and methods in the Shorts controller that reference player-state APIs.
+          terms=re.compile(
+              r"OnPlayerStateChangedParams|Lahwk;|onPlayerStateChanged|"
+              r"PlayerStateChanged|add.*Listener|register.*Listener|subscribe|observe",
+              re.I)
+          methods=[]
+          for src in files:
+              try: lines=src.read_text(errors="replace").splitlines()
+              except OSError: continue
+              block=[]
+              for no,line in enumerate(lines,1):
+                  if line.startswith(".method "): block=[(no,line)]
+                  elif block:
+                      block.append((no,line))
+                      if line.startswith(".end method"):
+                          body="\n".join(x[1] for x in block)
+                          if terms.search(body) and (
+                              "Lahwk;" in body or "OnPlayerStateChangedParams" in body or
+                              "onPlayerStateChanged" in body or
+                              "PlayerStateChanged" in body):
+                              methods.append((str(src.relative_to(root)),block[0][0],block[-1][0],body))
+                          block=[]
+          methods.sort(key=lambda x:(x[0],x[1]))
+          with (out/"STATE_CALLBACK_REGISTRATION_METHODS.txt").open("w") as fp:
+              for path,first,last,body in methods[:250]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Also export actual fragment/controller classes whose methods mention
+          # the reel player and any playback callback parameter in the same method.
+          reel_methods=[]
+          for src in files:
+              try: lines=src.read_text(errors="replace").splitlines()
+              except OSError: continue
+              block=[]
+              for no,line in enumerate(lines,1):
+                  if line.startswith(".method "): block=[(no,line)]
+                  elif block:
+                      block.append((no,line))
+                      if line.startswith(".end method"):
+                          body="\n".join(x[1] for x in block)
+                          if re.search(r"ReelPlayerView|Lauuf;|Lauqb;",body) and re.search(
+                              r"PlayerState|Playback|Player.*Listener|on.*State|Callback",body,re.I):
+                              reel_methods.append((str(src.relative_to(root)),block[0][0],block[-1][0],body))
+                          block=[]
+          with (out/"SHORTS_PLAYER_EVENT_METHODS.txt").open("w") as fp:
+              for path,first,last,body in sorted(reel_methods,key=lambda x:(x[0],x[1]))[:250]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          (out/"REPORT.md").write_text(
+              "# Player-state subscription trace\n\n"
+              f"- Smali files scanned: {len(files)}\n"
+              f"- Candidate registration methods: {len(methods)} (first {min(250,len(methods))} exported)\n"
+              f"- Shorts/player event methods: {len(reel_methods)} (first {min(250,len(reel_methods))} exported)\n"
+              "References alone do not establish event ownership; follow constructor and listener registration types.\n")
+          PY
+          cat analysis/event_trace/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
