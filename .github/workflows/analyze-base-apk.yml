@@ -252,6 +252,82 @@ jobs:
           PY
           cat analysis/TARGETS.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Trace Shorts next-page calls and playback callbacks
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis")
+          files = list(root.glob("smali*/**/*.smali"))
+          call_pattern = re.compile(r"Lauuf;->am\\(")
+          pager_pattern = re.compile(r"Lauuf;->(?:am|an|Q|R)\\(")
+          event_pattern = re.compile(
+              r"ENDED|PLAYBACK|PLAYER_STATE|VIDEO_STATE|onState|onPlayback|onVideo|REEL|reel",
+              re.I,
+          )
+          rows = []
+          caller_methods = []
+          event_methods = []
+          pager_methods = []
+
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\\n".join(x[1] for x in block)
+                          header = block[0][1]
+                          if call_pattern.search(body):
+                              caller_methods.append((rel, block[0][0], block[-1][0], body))
+                          if pager_pattern.search(body):
+                              pager_methods.append((rel, block[0][0], block[-1][0], body))
+                          if event_pattern.search(body):
+                              # Keep callback candidates that interact with the player or pager.
+                              if re.search(r"Player|Reel|Lauuf;|Lauue;|onPlayback|onVideo|ENDED", body, re.I):
+                                  event_methods.append((rel, block[0][0], block[-1][0], body))
+                          block = []
+              for no, line in enumerate(lines, 1):
+                  if "Lauuf;->am" in line:
+                      rows.append(f"{rel}:{no}: {line.strip()}")
+
+          def write_methods(name, methods):
+              with (out / name).open("w") as fp:
+                  for path, first, last, body in sorted(methods, key=lambda x: (x[0], x[1])):
+                      fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+
+          write_methods("CALLERS_LAUUF_AM.txt", caller_methods)
+          write_methods("METHODS_LAUUF_PAGER.txt", pager_methods)
+          write_methods("CANDIDATE_PLAYBACK_CALLBACKS.txt", event_methods)
+          (out / "xrefs" / "LAUUF_AM_CALLS.txt").write_text(
+              "\\n".join(rows) + "\\n"
+          )
+          summary = [
+              "# Shorts next-page call trace",
+              "",
+              f"- Exact Lauuf.am call sites: {len(rows)}",
+              f"- Methods calling Lauuf.am: {len(caller_methods)}",
+              f"- Methods calling any known Lauuf pager method: {len(pager_methods)}",
+              f"- Candidate playback/event methods: {len(event_methods)}",
+              "",
+              "Inspect CALLERS_LAUUF_AM.txt to identify who requests next-page navigation.",
+              "Inspect CANDIDATE_PLAYBACK_CALLBACKS.txt for playback completion/state callbacks.",
+              "A text match is not proof of a real end-of-video callback; validate control flow before patching.",
+          ]
+          (out / "SHORTS_NEXT_TRACE.md").write_text("\\n".join(summary) + "\\n")
+          PY
+          cat analysis/SHORTS_NEXT_TRACE.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
