@@ -24,9 +24,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android build tools
-        uses: android-actions/setup-android@v3
-
+      - name: Verify preinstalled Android SDK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          set -euo pipefail
+          echo "Android SDK: $ANDROID_HOME"
+          test -d "$ANDROID_HOME/build-tools"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$BUILD_TOOLS/aapt"
+          "$BUILD_TOOLS/aapt" version
       - name: Download and verify base APK
         env:
           APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
@@ -47,6 +55,7 @@ jobs:
 
       - name: Decode APK and inspect app structure
         env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
           APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
         run: |
           set -euo pipefail
