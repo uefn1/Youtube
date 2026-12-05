@@ -1495,6 +1495,125 @@ jobs:
           PY
           cat analysis/reel_callback_map/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace Laqoa Laqoe and Lapyl player listeners
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/laqoe_trace/classes analysis/laqoe_trace/implementors
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_trace")
+          files = list(root.glob("smali*/**/*.smali"))
+          targets = {"Laqoa;", "Laqoe;", "Laqfz;", "Lapyl;"}
+          class_files = {}
+          headers = {}
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              cls = next((m.group(1) for x in lines[:80]
+                          if (m := re.match(r"\.class\s+.*?\s+(L[^;]+;)", x))), None)
+              if cls:
+                  class_files[cls] = src
+                  headers[cls] = lines[:80]
+
+          report = ["# Laqoa / Laqoe / Lapyl trace", "",
+                    f"- Smali files scanned: {len(files)}"]
+          for desc in sorted(targets):
+              src = class_files.get(desc)
+              report.append(f"- {desc}: {'found' if src else 'not found'}")
+              if src:
+                  dst = out / "classes" / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+
+          # Export Lapyl interface definition and all direct implementors.
+          interface = class_files.get("Lapyl;")
+          if interface:
+              (out / "Lapyl_INTERFACE.smali").write_text(interface.read_text(errors="replace"))
+          impls = []
+          for cls, src in class_files.items():
+              head = headers[cls]
+              if any(x.strip() == ".implements Lapyl;" for x in head):
+                  impls.append((cls, src))
+                  dst = out / "implementors" / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+          report.append(f"- Lapyl direct implementors: {len(impls)}")
+
+          # Extract methods containing construction, attachment, or dispatch references
+          # for the exact player/listener objects, preserving full method control flow.
+          refs = {d: [] for d in targets}
+          methods = []
+          listener_methods = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              block = []
+              for no, line in enumerate(lines, 1):
+                  for desc in targets:
+                      if desc in line:
+                          refs[desc].append(f"{rel}:{no}: {line.strip()[:450]}")
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"Laqoa;|Laqoe;|Laqfz;|Lapyl;", body):
+                              methods.append((rel, block[0][0], block[-1][0], body))
+                          if src in [p for _,p in impls] and re.search(
+                              r"state|playback|ended|media|transition|Laqfz;|Laqoa;|Laqoe;", body, re.I):
+                              listener_methods.append((rel, block[0][0], block[-1][0], body))
+                          block = []
+
+          for desc, rows in refs.items():
+              name = desc[1:-1].replace("/", "_")
+              (out / (name + "_REFS.txt")).write_text("\n".join(rows) + "\n")
+          with (out / "OBJECT_WIRING_METHODS.txt").open("w") as fp:
+              for path, first, last, body in methods:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+          with (out / "LAPYL_LISTENER_METHODS.txt").open("w") as fp:
+              for path, first, last, body in listener_methods:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Search exact invocations of Laqoa.H and all methods that access
+          # Laqoe.Q / Laqoe.T so their factories and listener wiring are visible.
+          special = []
+          for src in files:
+              lines = src.read_text(errors="replace").splitlines()
+              block = []
+              for no,line in enumerate(lines,1):
+                  if line.startswith(".method "):
+                      block = [(no,line)]
+                  elif block:
+                      block.append((no,line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"Laqoa;->H\(|Laqoe;->(?:Q|T):", body):
+                              special.append((str(src.relative_to(root)),block[0][0],block[-1][0],body))
+                          block=[]
+          with (out / "FACTORY_AND_QT_METHODS.txt").open("w") as fp:
+              for path, first, last, body in special:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          report += [f"- Methods referencing target objects: {len(methods)}",
+                     f"- Listener implementation methods exported: {len(listener_methods)}",
+                     f"- Factory / Q-T access methods exported: {len(special)}", "",
+                     "Inspect FACTORY_AND_QT_METHODS.txt for listener construction and binding.",
+                     "Inspect LAPYL_LISTENER_METHODS.txt for state transitions and callback dispatch.",
+                     "Do not patch until a concrete ended-state callback is proven to belong to the Shorts player."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/laqoe_trace/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
