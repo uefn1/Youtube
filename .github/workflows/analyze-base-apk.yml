@@ -1621,3 +1621,85 @@ jobs:
           path: analysis/
           if-no-files-found: error
           retention-days: 14
+
+
+      - name: Resolve Laqoe constructor arguments and merged Lapyl class
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/laqoe_deep
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_deep")
+          files = list(root.glob("smali*/**/*.smali"))
+          patterns = {
+              "LAQOE_CONSTRUCTION": re.compile(r"Laqoe;-><init>\\("),
+              "LAPYL_CONSTRUCTION": re.compile(r"Lapyl;-><init>\\("),
+              "LAPYL_NEW_INSTANCE": re.compile(r"new-instance\\s+[^,]+,\\s*Lapyl;"),
+              "LAPYL_EXOPLAYER_REGISTRATION": re.compile(r"ExoPlayer;->ae\\(Lapyl;\\)"),
+              "LAQOE_QT_FIELDS": re.compile(r"Laqoe;->(?:Q|T):Lapyl;"),
+          }
+          results = {k: [] for k in patterns}
+          methods = {k: [] for k in patterns}
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              block = []
+              for no, line in enumerate(lines, 1):
+                  for key, pattern in patterns.items():
+                      if pattern.search(line):
+                          results[key].append(f"{rel}:{no}: {line.strip()[:500]}")
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\\n".join(x[1] for x in block)
+                          for key, pattern in patterns.items():
+                              if pattern.search(body):
+                                  methods[key].append((rel, block[0][0], block[-1][0], body))
+                          block = []
+          for key in patterns:
+              (out / f"{key}.txt").write_text("\\n".join(results[key]) + "\\n")
+              with (out / f"{key}_METHODS.txt").open("w") as fp:
+                  for path, first, last, body in methods[key]:
+                      fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+          lapyl = next((p for p in files if p.name == "apyl.smali"), None)
+          # Obfuscated descriptor Lapyl may be stored in a filename differing by package;
+          # locate by class declaration instead of filename.
+          for p in files:
+              try:
+                  head = p.read_text(errors="replace")[:12000]
+              except OSError:
+                  continue
+              if re.search(r"(?m)^\\.class .*? Lapyl;$", head):
+                  lapyl = p
+                  break
+          constructors = []
+          if lapyl:
+              lines = lapyl.read_text(errors="replace").splitlines()
+              for i, line in enumerate(lines):
+                  if line.startswith(".method") and "<init>" in line:
+                      constructors.append(line)
+          report = [
+              "# Deep trace: Laqoe construction and Lapyl type",
+              "",
+              f"- Smali files scanned: {len(files)}",
+              f"- Laqoe constructor call sites: {len(results['LAQOE_CONSTRUCTION'])}",
+              f"- Lapyl constructor call sites: {len(results['LAPYL_CONSTRUCTION'])}",
+              f"- Lapyl allocations: {len(results['LAPYL_NEW_INSTANCE'])}",
+              f"- ExoPlayer ae(Lapyl) references: {len(results['LAPYL_EXOPLAYER_REGISTRATION'])}",
+              f"- Laqoe Q/T field references: {len(results['LAQOE_QT_FIELDS'])}",
+              f"- Lapyl constructors declared: {len(constructors)}",
+              "",
+              "Lapyl is a concrete obfuscated class, not an interface. Its overloads and merged roles must be distinguished by constructor and discriminator before treating any instance as a player listener.",
+              "See *_METHODS.txt for full methods and control flow."
+          ]
+          (out / "REPORT.md").write_text("\\n".join(report) + "\\n")
+          PY
+          cat analysis/laqoe_deep/REPORT.md >> "$GITHUB_STEP_SUMMARY"
