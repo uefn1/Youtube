@@ -1341,6 +1341,78 @@ jobs:
           PY
           cat analysis/reel_backends/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace ExoPlayer analytics listener forwarding
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/analytics_listener
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/analytics_listener")
+          files = list(root.glob("smali*/**/*.smali"))
+          names = {"aqfw.smali", "aqfz.smali", "aqgs.smali", "aqfh.smali",
+                   "aqgh.smali", "aqbk.smali", "aqbn.smali", "auqb.smali",
+                   "auuf.smali", "auuu.smali", "auqp.smali"}
+          targets = [p for p in files if p.name in names]
+          listener_types = {"Lddg;", "Ldfl;", "Laqmi;", "Laqnp;", "Laqcn;"}
+          implementors = {x: [] for x in listener_types}
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              header = "\n".join(lines[:60])
+              for desc in listener_types:
+                  if re.search(r"^\.implements " + re.escape(desc) + r"$", header, re.M):
+                      implementors[desc].append(src)
+
+          for src in set(targets + sum(implementors.values(), [])):
+              dst = out / "classes" / src.relative_to(root)
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_text(src.read_text(errors="replace"))
+
+          methods = []
+          refs = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if any(desc in line for desc in listener_types):
+                      refs.append(f"{rel}:{no}: {line.strip()[:450]}")
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"PlayerState|Playback|Ended|onPlayer|onPlayback|Laqfz;|Laqgs;|auuf;|auqb;", body, re.I):
+                              methods.append((rel, block[0][0], block[-1][0], body))
+                          block = []
+
+          with (out / "ANALYTICS_CALLBACK_METHODS.txt").open("w") as fp:
+              for path, first, last, body in methods[:700]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+          (out / "LISTENER_TYPE_REFS.txt").write_text("\n".join(refs[:20000]) + "\n")
+
+          report = ["# ExoPlayer analytics listener trace", "",
+                    f"- Smali files scanned: {len(files)}",
+                    f"- Target classes exported: {len(targets)}",
+                    f"- Callback-related methods: {len(methods)}",
+                    f"- Listener type references: {len(refs)}"]
+          for desc in listener_types:
+              report.append(f"- {desc} implementors: {len(implementors[desc])}")
+          report += ["", "Trace the ExoPlayer listener attached by Laqfz and determine whether its callbacks carry playback ended state to the Reel pager."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/analytics_listener/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
