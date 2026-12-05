@@ -1116,6 +1116,85 @@ jobs:
           PY
           cat analysis/media3_listeners/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Find semantic playback-ended callbacks and pager bridges
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/ended_event
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/ended_event")
+          files = list(root.glob("smali*/**/*.smali"))
+          terms = [
+              "onPlaybackStateChanged", "onPlayerStateChanged",
+              "onMediaItemTransition", "onIsPlayingChanged",
+              "STATE_ENDED", "PlayerState", "OnPlayerStateChangedParams",
+              "PlaybackState.ENDED", "ENDED"
+          ]
+          hits = []
+          method_hits = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              for no, line in enumerate(lines, 1):
+                  if any(term.lower() in line.lower() for term in terms):
+                      hits.append(f"{rel}:{no}: {line.strip()[:500]}")
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if any(term.lower() in body.lower() for term in terms):
+                              method_hits.append((rel, block[0][0], block[-1][0], body))
+                          block = []
+
+          (out / "SEMANTIC_ENDED_REFS.txt").write_text("\n".join(hits[:20000]) + "\n")
+          with (out / "SEMANTIC_ENDED_METHODS.txt").open("w") as fp:
+              for path, first, last, body in method_hits[:600]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Focused player state methods in the Shorts fragment and pager.
+          focused = []
+          for src in files:
+              if src.name not in {"auqb.smali", "auuf.smali", "auuu.smali",
+                                  "auqp.smali", "ahwn.smali", "akoj.smali"}:
+                  continue
+              lines = src.read_text(errors="replace").splitlines()
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"PlayerState|OnPlayer|ENDED|Playback|Laqgs;|Laqfz;|Laqvb;", body, re.I):
+                              focused.append((str(src.relative_to(root)), block[0][0],
+                                              block[-1][0], body))
+                          block = []
+          with (out / "SHORTS_PLAYER_STATE_METHODS.txt").open("w") as fp:
+              for path, first, last, body in focused:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          report = ["# Playback-ended semantic trace", "",
+                    f"- Smali files scanned: {len(files)}",
+                    f"- Semantic event references: {len(hits)}",
+                    f"- Methods containing semantic event terms: {len(method_hits)}",
+                    f"- Focused Shorts/player state methods: {len(focused)}", "",
+                    "Semantic names may be absent in obfuscated callbacks; correlate the exact state payload and its registered receiver."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/ended_event/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
