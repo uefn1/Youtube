@@ -47,7 +47,7 @@ jobs:
 
       - name: Decode APK and inspect app structure
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
         run: |
           set -euo pipefail
           mkdir -p analysis
