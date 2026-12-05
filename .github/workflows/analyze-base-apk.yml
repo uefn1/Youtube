@@ -387,7 +387,6 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-          import re
 
           root = Path("decoded-youtube")
           out = Path("analysis/laqoe_origin")
@@ -407,7 +406,7 @@ jobs:
           for value, field in targets.items():
               found = None
               for i, line in enumerate(factory_lines):
-                  parts = line.strip().split()
+                  parts = line.strip().replace(",", " ").split()
                   if len(parts) >= 3 and parts[0] in ("const/4","const/16","const","const/high16"):
                       try:
                           number = int(parts[-1], 16)
@@ -421,7 +420,6 @@ jobs:
               method_start = max(i for i in range(found+1) if factory_lines[i].startswith(".method "))
               factory_method = factory_lines[method_start].strip()
 
-              # Find methods that dispatch through a packed-switch payload.
               dispatch_method = None
               target_label = None
               for i,line in enumerate(dispatch_lines):
@@ -430,39 +428,36 @@ jobs:
                   j = next((k for k in range(i+1,len(dispatch_lines)) if dispatch_lines[k].startswith(".end method")),len(dispatch_lines)-1)
                   block = dispatch_lines[i:j+1]
                   for b in block:
-                      m = re.search(r"packed-switch\\s+\\S+,\\s*(:\\S+)", b)
-                      if m:
+                      if "packed-switch" in b and "," in b:
+                          target_label = b.split(",",1)[1].strip()
                           dispatch_method = (i,j,block)
-                          target_label = m.group(1)
                           break
                   if dispatch_method:
                       break
               if not dispatch_method:
                   raise SystemExit("No packed-switch dispatcher found in ids.smali")
-              # Payloads live outside the method body.
               payload_at = next((k for k,b in enumerate(dispatch_lines) if b.strip() == target_label),None)
               if payload_at is None:
                   raise SystemExit(f"payload {target_label} not found")
               base = None
               labels = []
               for b in dispatch_lines[payload_at+1:]:
-                  m = re.search(r"\\.packed-switch\\s+(0x[0-9a-fA-F]+)",b)
-                  if m:
-                      base = int(m.group(1),16)
+                  parts = b.strip().split()
+                  if parts and parts[0] == ".packed-switch":
+                      base = int(parts[1],16)
                       continue
                   if ".end packed-switch" in b:
                       break
-                  m = re.search(r"(:pswitch_[0-9a-fA-F]+)",b)
-                  if m:
-                      labels.append(m.group(1))
+                  if parts and parts[0].startswith(":pswitch_"):
+                      labels.append(parts[0])
               if base is None or not (base <= value < base+len(labels)):
-                  raise SystemExit(f"ID {value:#x} not in packed-switch range base={base} entries={len(labels)}")
+                  raise SystemExit(f"ID {value:#x} not in switch range base={base} entries={len(labels)}")
               branch_label = labels[value-base]
               method_i,method_j,block = dispatch_method
               branch_at = next((k for k,b in enumerate(block) if b.strip()==branch_label),None)
               if branch_at is None:
                   raise SystemExit(f"branch {branch_label} not found in dispatcher method")
-              branch_end = next((k for k in range(branch_at+1,len(block)) if re.match(r"\\s*:pswitch_",block[k])),len(block))
+              branch_end = next((k for k in range(branch_at+1,len(block)) if block[k].strip().startswith(":pswitch_")),len(block))
               branch = block[branch_at:branch_end]
               report += [
                   f"## idt.{field} provider ID {value:#x}",
@@ -473,9 +468,8 @@ jobs:
                   *[f"  - {x.strip()}" for x in branch if x.strip() and not x.strip().startswith(".line")],
                   ""
               ]
-              (out/f"{field}_RESOLVED_BRANCH.txt").write_text("\\n".join(branch)+"\\n")
+              (out/f"{field}_RESOLVED_BRANCH.txt").write_text("\n".join(branch)+"\n")
 
-          # Preserve the full Lapyl class and registration callsites for focused review.
           lapyl = smali_file("apyl")
           (out/"LAPYL_CLASS_FULL.smali").write_text(lapyl.read_text(errors="replace"))
           hits = []
@@ -484,11 +478,11 @@ jobs:
               for i,line in enumerate(data):
                   if "Laozg;->p(Lalth;Lapyl;)V" in line:
                       lo,hi=max(0,i-18),min(len(data),i+13)
-                      hits.append(f"===== {src.relative_to(root)}:{i+1} =====\\n"+"\\n".join(f"{n+1}: {data[n]}" for n in range(lo,hi)))
-          (out/"AOZG_LAPYL_REGISTRATION.txt").write_text("\\n\\n".join(hits))
+                      hits.append(f"===== {src.relative_to(root)}:{i+1} =====\n"+"\n".join(f"{n+1}: {data[n]}" for n in range(lo,hi)))
+          (out/"AOZG_LAPYL_REGISTRATION.txt").write_text("\n\n".join(hits))
           report += ["## Registration callsites",f"- Direct calls found: {len(hits)}","- No Smali patch was applied."]
-          (out/"LAPYL_RESOLVED_REPORT.md").write_text("\\n".join(report)+"\\n")
-          print("\\n".join(report))
+          (out/"LAPYL_RESOLVED_REPORT.md").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
           PY
 
       - name: Upload focused analysis
