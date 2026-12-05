@@ -120,6 +120,83 @@ jobs:
           python /tmp/analyze.py
           cat analysis/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Extract target classes and cross-references
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/classes analysis/xrefs
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis")
+          wanted = [
+              "axcz.smali", "auuf.smali", "mgp.smali", "bnxs.smali",
+              "mjo.smali", "ms.smali", "qt.smali", "aizq.smali",
+              "oh.smali", "nw.smali", "myw.smali", "bgq.smali",
+              "asuk.smali", "pyg.smali", "pyh.smali", "akhb.smali",
+              "ReelRecyclerView.smali",
+          ]
+          all_smali = list(root.glob("smali*/**/*.smali"))
+          selected = []
+          for name in wanted:
+              for src in all_smali:
+                  if src.name == name:
+                      dst = out / "classes" / src.relative_to(root)
+                      dst.parent.mkdir(parents=True, exist_ok=True)
+                      dst.write_text(src.read_text(errors="replace"))
+                      selected.append((src, dst))
+          # Find every class that references the ReelRecyclerView or auuf types,
+          # and every use of the Shorts auto-advance flag.
+          patterns = {
+              "REEL_RECYCLER_VIEW": re.compile(r"ReelRecyclerView|Lcom/google/android/libraries/youtube/reel/internal/pager/ReelRecyclerView;"),
+              "AUUF_TYPE": re.compile(r"Lauuf;"),
+              "SHORTS_AUTO_ADVANCE": re.compile(r"SHORTS_AUTO_ADVANCE"),
+              "SHORTS_MAIN_FRAGMENT": re.compile(r"ShortsMainFragmentPeer"),
+          }
+          for label, pattern in patterns.items():
+              rows = []
+              for src in all_smali:
+                  try:
+                      lines = src.read_text(errors="replace").splitlines()
+                  except OSError:
+                      continue
+                  for no, line in enumerate(lines, 1):
+                      if pattern.search(line):
+                          rows.append(f"{src.relative_to(root)}:{no}: {line.strip()[:600]}")
+              (out / "xrefs" / f"{label}.txt").write_text("\n".join(rows) + "\n")
+          # Include exact surrounding method blocks for the strongest known call sites.
+          targets = {
+              "axcz.smali": [918, 926],
+              "auuf.smali": [2479, 2488, 2537, 2549],
+              "bnxs.smali": [4362],
+          }
+          for filename, nums in targets.items():
+              srcs = [p for p in all_smali if p.name == filename]
+              if not srcs:
+                  continue
+              src = srcs[0]
+              lines = src.read_text(errors="replace").splitlines()
+              chunks = [f"# {src.relative_to(root)}"]
+              for n in nums:
+                  start = max(1, n - 100)
+                  end = min(len(lines), n + 100)
+                  chunks.append(f"\n## Lines {start}-{end} (anchor {n})")
+                  chunks.extend(f"{i}: {lines[i-1]}" for i in range(start, end + 1))
+              (out / "classes" / f"{filename}.context.txt").write_text("\n".join(chunks) + "\n")
+          report = [
+              "# Target class extraction",
+              "",
+              f"- Exact classes copied: {len(selected)}",
+              f"- Total smali classes searched for cross-references: {len(all_smali)}",
+              "- See classes/ for complete target class files and context extracts.",
+              "- See xrefs/ for all matches to the target class descriptors and feature key.",
+          ]
+          (out / "TARGETS.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/TARGETS.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
