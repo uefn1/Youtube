@@ -42,45 +42,88 @@ jobs:
             -o apktool.jar
           java -jar apktool.jar --version
 
-      - name: Decode APK and inspect app structure
-        env:
-          APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
+      - name: Decode APK
+        run: |
+          set -euo pipefail
+          java -Xmx5g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
+
+      - name: Analyze Shorts, feed and scroll call sites
         run: |
           set -euo pipefail
           mkdir -p analysis
-          java -Xmx5g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
-          {
-            echo "# Base APK analysis"
-            echo
-            echo "- Source: $APK_URL"
-            echo "- SHA-256: $(sha256sum youtube-base.apk | cut -d ' ' -f 1)"
-            echo "- APK size: $(du -h youtube-base.apk | cut -f 1)"
-            echo
-            echo "## Package and version"
-            grep -m 1 -E 'package:|versionName|versionCode' decoded-youtube/apktool.yml || true
-            grep -m 1 -E 'package=|versionName|versionCode' decoded-youtube/AndroidManifest.xml || true
-            echo
-            echo "## DEX files"
-            unzip -Z1 youtube-base.apk | grep -E '^classes([0-9]+)?\.dex$' || true
-            echo
-            echo "## Decoded code/resource counts"
-            printf 'Smali files: '
-            find decoded-youtube -type f -name '*.smali' | wc -l
-            printf 'Resource XML files: '
-            find decoded-youtube/res -type f -name '*.xml' 2>/dev/null | wc -l
-            echo
-            echo "## Candidate identifiers (Shorts/feed/player/scroll/navigation)"
-            grep -RniE 'shorts|reel|feed|player|scroll|swipe|next.?video|recycler|viewpager' \
-              decoded-youtube/smali* decoded-youtube/res 2>/dev/null \
-              | sed 's#decoded-youtube/##' | awk 'NR <= 300' || true
-          } > analysis/REPORT.md
-          echo "APK decoded successfully." >> "$GITHUB_STEP_SUMMARY"
+          cat > /tmp/analyze.py <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          files = list(root.glob("smali*/**/*.smali"))
+          groups = {
+              "SHORTS": re.compile(r"shorts|isReel|reel.?pane|vertical.?video|shorts.?player|reel.?player", re.I),
+              "FEED": re.compile(r"feed.?fragment|feed.?renderer|feed.?adapter|feed.?section|browse.?fragment|home.?feed|recycler.?view", re.I),
+              "SCROLL_CALLS": re.compile(r"->(?:scrollBy|smoothScrollBy|scrollToPosition|smoothScrollToPosition|fling|canScrollVertically)\(", re.I),
+              "VIDEO_NAV": re.compile(r"next.?video|watch.?next|advance.?video|select.?next|onVideoEnded|video.?ended|next.?reel", re.I),
+          }
+          limits = {"SHORTS": 500, "FEED": 500, "SCROLL_CALLS": 800, "VIDEO_NAV": 500}
+          hits = {name: [] for name in groups}
+          candidate_paths = set()
+
+          for file in files:
+              try:
+                  lines = file.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(file.relative_to(root))
+              matched_groups = set()
+              for number, line in enumerate(lines, 1):
+                  for name, pattern in groups.items():
+                      if pattern.search(line):
+                          if len(hits[name]) < limits[name]:
+                              hits[name].append(f"{rel}:{number}: {line.strip()[:500]}")
+                          matched_groups.add(name)
+              if matched_groups:
+                  candidate_paths.add(rel)
+
+          for name, rows in hits.items():
+              Path(f"analysis/{name}.txt").write_text(
+                  f"# {name} matches (capped at {limits[name]})\n"
+                  + ("\n".join(rows) if rows else "No matches found") + "\n"
+              )
+
+          Path("analysis/CANDIDATE_CLASSES.txt").write_text(
+              "# Smali files with one or more target identifiers\n"
+              + "\n".join(sorted(candidate_paths)) + "\n"
+          )
+
+          report = [
+              "# Focused APK analysis",
+              "",
+              f"- Smali files scanned: {len(files)}",
+              f"- Candidate smali files: {len(candidate_paths)}",
+              "",
+              "## Match counts (output is capped per category)",
+          ]
+          for name, rows in hits.items():
+              report.append(f"- {name}: {len(rows)}")
+          report += [
+              "",
+              "## Important interpretation note",
+              "Text matches and method call sites are leads, not proof of the actual UI controller.",
+              "Inspect surrounding methods and callers before changing bytecode.",
+              "",
+              "## Known Shorts-related identifiers from the first pass",
+              "- kqy.smali: isReelPaneForeground / isShortsSearchForeground",
+              "- icm.smali: ShortsEditThumbnailActivity references",
+              "- moq.smali: Shorts creation/upload logging",
+          ]
+          Path("analysis/REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          python /tmp/analyze.py
           cat analysis/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload analysis report
+      - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
-          name: youtube-21-49-124-analysis
-          path: analysis/REPORT.md
+          name: youtube-21-49-124-focused-analysis
+          path: analysis/
           if-no-files-found: error
           retention-days: 14
