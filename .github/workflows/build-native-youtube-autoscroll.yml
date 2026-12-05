@@ -135,12 +135,71 @@ jobs:
           print("Patched: ENDED (7) -> existing CPN/watch-next route, otherwise Lauqb.ac() -> Lauuf.am().")
           PY
 
-      - name: Rebuild APK with Apktool
+      - name: Install matching Smali assembler
         run: |
           set -euo pipefail
-          java -Xmx6g -jar apktool.jar b decoded-youtube -o youtube-autoscroll-unsigned.apk --use-aapt2
+          curl --fail --location --retry 5 --retry-all-errors \
+            https://github.com/JesusFreke/smali/releases/download/v2.5.2/smali-2.5.2.jar \
+            -o smali.jar
+          java -jar smali.jar assemble --help >/dev/null
+
+      - name: Assemble patched classes6.dex
+        run: |
+          set -euo pipefail
+          java -Xmx4g -jar smali.jar assemble --api 30 decoded-youtube/smali_classes6 -o classes6-patched.dex
+          test -s classes6-patched.dex
+
+      - name: Replace only classes6.dex while preserving original APK entries
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import shutil
+          import zipfile
+
+          source = Path("youtube-base.apk")
+          replacement = Path("classes6-patched.dex").read_bytes()
+          output = Path("youtube-autoscroll-unsigned.apk")
+          required = {"classes.dex", "classes2.dex", "classes3.dex", "classes4.dex",
+                      "classes5.dex", "classes6.dex", "classes7.dex", "classes8.dex"}
+
+          with zipfile.ZipFile(source, "r") as original:
+              names = set(original.namelist())
+              missing = required - names
+              if missing:
+                  raise SystemExit(f"Base APK missing dex entries: {sorted(missing)}")
+              original_dex = original.read("classes6.dex")
+              if original_dex == replacement:
+                  raise SystemExit("Assembled classes6.dex is unexpectedly unchanged")
+
+              with zipfile.ZipFile(output, "w", allowZip64=True) as rebuilt:
+                  for entry in original.infolist():
+                      name = entry.filename
+                      upper = name.upper()
+                      base = upper.rsplit("/", 1)[-1]
+                      if upper.startswith("META-INF/") and (
+                          base == "MANIFEST.MF" or base.endswith((".SF", ".RSA", ".DSA", ".EC"))
+                      ):
+                          continue
+
+                      if name == "classes6.dex":
+                          rebuilt.writestr(entry, replacement)
+                      else:
+                          with original.open(entry, "r") as src, rebuilt.open(entry, "w") as dst:
+                              shutil.copyfileobj(src, dst, length=1024 * 1024)
+
+          with zipfile.ZipFile(output, "r") as rebuilt:
+              bad = rebuilt.testzip()
+              if bad is not None:
+                  raise SystemExit(f"Corrupt APK zip entry: {bad}")
+              final_names = set(rebuilt.namelist())
+              if not required.issubset(final_names):
+                  raise SystemExit("One or more original DEX entries were lost")
+              if rebuilt.read("classes6.dex") != replacement:
+                  raise SystemExit("Patched classes6.dex was not written")
+          print(f"Created {output} by replacing only classes6.dex ({len(replacement)} bytes).")
+          PY
           test -s youtube-autoscroll-unsigned.apk
-          unzip -t youtube-autoscroll-unsigned.apk >/dev/null
 
       - name: Locate Android SDK signing tools
         run: |
