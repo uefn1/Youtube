@@ -704,6 +704,88 @@ jobs:
           PY
           cat analysis/reel_view/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace PlayerView parent and Reel player bridge
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/player_bridge
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/player_bridge")
+          files = list(root.glob("smali*/**/*.smali"))
+          descriptors = {
+              "PLAYER_VIEW": "Lcom/google/android/libraries/youtube/player/ui/PlayerView;",
+              "REEL_BRIDGE": "Lauqr;",
+          }
+          owners = {key: [] for key in descriptors}
+          refs = {key: [] for key in descriptors}
+          for src in files:
+              try:
+                  data = src.read_text(errors="replace")
+              except OSError:
+                  continue
+              for key, desc in descriptors.items():
+                  if re.search(r"^\.class .*" + re.escape(desc) + r"$", data, re.M):
+                      owners[key].append(src)
+                  for no, line in enumerate(data.splitlines(), 1):
+                      if desc in line:
+                          refs[key].append(f"{src.relative_to(root)}:{no}: {line.strip()[:500]}")
+
+          for key, paths in owners.items():
+              for src in paths:
+                  dst = out / "classes" / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+
+          method_rows = []
+          for key, paths in owners.items():
+              for src in paths:
+                  lines = src.read_text(errors="replace").splitlines()
+                  block = []
+                  for no, line in enumerate(lines, 1):
+                      if line.startswith(".method "):
+                          block = [(no, line)]
+                      elif block:
+                          block.append((no, line))
+                          if line.startswith(".end method"):
+                              body = "\n".join(x[1] for x in block)
+                              if re.search(r"Player|Callback|Listener|State|Ended|Reel|Lauqr;|OnPlayer", body, re.I):
+                                  method_rows.append((key, str(src.relative_to(root)),
+                                                      block[0][0], block[-1][0], body))
+                              block = []
+
+          with (out / "PLAYER_BRIDGE_METHODS.txt").open("w") as fp:
+              for key, path, first, last, body in method_rows:
+                  fp.write(f"\n===== {key} {path}:{first}-{last} =====\n{body}\n")
+          for key in descriptors:
+              (out / f"{key}_REFS.txt").write_text("\n".join(refs[key]) + "\n")
+
+          # Locate methods that pass the Reel bridge or PlayerView instance into
+          # constructors/callbacks, including references outside the two classes.
+          cross = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              for no, line in enumerate(lines, 1):
+                  if "Lauqr;" in line or descriptors["PLAYER_VIEW"] in line:
+                      cross.append(f"{src.relative_to(root)}:{no}: {line.strip()[:500]}")
+          (out / "PLAYER_BRIDGE_CROSSREFS.txt").write_text("\n".join(cross) + "\n")
+
+          report = ["# PlayerView / Reel bridge trace", "",
+                    f"- Smali files scanned: {len(files)}"]
+          for key in descriptors:
+              report.append(f"- {key} class declarations: {len(owners[key])}; references: {len(refs[key])}")
+          report += [f"- Player bridge methods exported: {len(method_rows)}", "",
+                     "Inspect the PlayerView base class and Lauqr bridge to find the Shorts playback event owner."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/player_bridge/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
