@@ -504,6 +504,115 @@ jobs:
           PY
           cat analysis/event_trace/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace exact player callback owners and Shorts wiring
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/callback_ownership
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/callback_ownership")
+          files = list(root.glob("smali*/**/*.smali"))
+          targets = {"ahwn.smali", "akoj.smali", "agrm.smali", "auqb.smali",
+                     "auuf.smali", "auuu.smali", "auon.smali", "auqp.smali"}
+          target_files = [p for p in files if p.name in targets]
+          for src in target_files:
+              dst = out / "classes" / src.relative_to(root)
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_text(src.read_text(errors="replace"))
+
+          # Extract methods that create the ahwk callback or connect callback,
+          # player-state parameters, and Reel pager methods.
+          exact = re.compile(
+              r"new-instance [vp0-9]+, Lahwk;|Lahwk;-><init>|"
+              r"OnPlayerStateChangedParams|Lauuf;->(?:am|an|Q|R)\\(|"
+              r"ReelPlayerView|Lauqb;->|Lauuu;->", re.I)
+          selected = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\\n".join(x[1] for x in block)
+                          if exact.search(body):
+                              selected.append((str(src.relative_to(root)), block[0][0],
+                                               block[-1][0], body))
+                          block = []
+          selected.sort(key=lambda x: (x[0], x[1]))
+          with (out / "CALLBACK_AND_SHORTS_METHODS.txt").open("w") as fp:
+              for path, first, last, body in selected[:400]:
+                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+
+          # Reverse xrefs to all methods in the two classes that instantiate ahwk.
+          descriptors = set()
+          for src in files:
+              if src.name not in {"ahwn.smali", "akoj.smali"}:
+                  continue
+              text = src.read_text(errors="replace")
+              descriptors.update(re.findall(r"^\\.method[^\\n]*?\\s+([^ (]+)\\(", text, re.M))
+          # Record all lines invoking any method declared by ahwn/akoj, plus
+          # constructor call sites and callback object references.
+          xrefs = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              for no, line in enumerate(lines, 1):
+                  if "Lahwn;->" in line or "Lak oj;->" in line or "Lakoj;->" in line:
+                      xrefs.append(f"{rel}:{no}: {line.strip()[:500]}")
+          (out / "AHWN_AKOJ_XREFS.txt").write_text("\\n".join(xrefs[:10000]) + "\\n")
+
+          # Summarize exact methods that instantiate ahwk and the classes in which
+          # they live, without claiming they belong to Shorts unless wired to auqb.
+          constructors = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\\n".join(x[1] for x in block)
+                          if "new-instance" in body and "Lahwk;" in body:
+                              constructors.append((str(src.relative_to(root)), block[0][0],
+                                                   block[-1][0], block[0][1]))
+                          block = []
+          summary = [
+              "# Callback ownership trace", "",
+              f"- Total smali files: {len(files)}",
+              f"- Target classes exported: {len(target_files)}",
+              f"- Methods containing callback/player/Shorts references: {len(selected)}",
+              f"- Methods constructing ahwk: {len(constructors)}", "",
+              "## ahwk construction methods",
+          ]
+          summary += [f"- {p}:{a}-{b}: {sig}" for p,a,b,sig in constructors]
+          summary += [
+              "", "## Interpretation",
+              "A callback constructor is not proof of subscription or Shorts ownership.",
+              "Confirm the listener registration call, the callback receiver, and whether",
+              "the same object is attached to the auqb/auuf Shorts player before patching."
+          ]
+          (out / "REPORT.md").write_text("\\n".join(summary) + "\\n")
+          PY
+          cat analysis/callback_ownership/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
