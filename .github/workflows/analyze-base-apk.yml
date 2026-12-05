@@ -1030,6 +1030,92 @@ jobs:
           PY
           cat analysis/player_callbacks/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace Media3 player listeners and ended-state callbacks
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/media3_listeners
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/media3_listeners")
+          files = list(root.glob("smali*/**/*.smali"))
+          interfaces = {"Ldfn;", "Lapyl;", "Ldfe;"}
+          owners = {x: [] for x in interfaces}
+          refs = {x: [] for x in interfaces}
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              header = "\n".join(lines[:45])
+              for desc in interfaces:
+                  if re.search(r"^\.implements " + re.escape(desc) + r"$", header, re.M):
+                      owners[desc].append(src)
+                  for no, line in enumerate(lines, 1):
+                      if desc in line:
+                          refs[desc].append(f"{src.relative_to(root)}:{no}: {line.strip()[:400]}")
+
+          for desc, paths in owners.items():
+              safe = desc.strip("L;").replace("/", "_")
+              for src in paths:
+                  dst = out / safe / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+
+          # Export methods from listener implementations, prioritizing playback
+          # state, media transitions, errors and callbacks into the Shorts pager.
+          method_rows = []
+          for desc, paths in owners.items():
+              for src in paths:
+                  lines = src.read_text(errors="replace").splitlines()
+                  block = []
+                  for no, line in enumerate(lines, 1):
+                      if line.startswith(".method "):
+                          block = [(no, line)]
+                      elif block:
+                          block.append((no, line))
+                          if line.startswith(".end method"):
+                              body = "\n".join(x[1] for x in block)
+                              if re.search(r"state|playback|ended|media|error|timeline|transition|auuf;|auqb;|am\(", body, re.I):
+                                  method_rows.append((desc, str(src.relative_to(root)),
+                                                      block[0][0], block[-1][0], body))
+                              block = []
+
+          with (out / "MEDIA3_LISTENER_METHODS.txt").open("w") as fp:
+              for desc, path, first, last, body in method_rows:
+                  fp.write(f"\n===== {desc} {path}:{first}-{last} =====\n{body}\n")
+
+          # All call sites where ExoPlayer listener APIs are attached/removed.
+          registrations = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              for no, line in enumerate(lines, 1):
+                  if re.search(r"ExoPlayer;->(?:aa|ae)\(", line):
+                      registrations.append(f"{src.relative_to(root)}:{no}: {line.strip()[:400]}")
+          (out / "PLAYER_LISTENER_REGISTRATIONS.txt").write_text("\n".join(registrations) + "\n")
+          for desc, paths in owners.items():
+              safe = desc.strip("L;").replace("/", "_")
+              (out / f"{safe}_IMPLEMENTATIONS.txt").write_text(
+                  "\n".join(str(p.relative_to(root)) for p in paths) + "\n")
+              (out / f"{safe}_REFS.txt").write_text("\n".join(refs[desc]) + "\n")
+
+          report = ["# Media3 player listener trace", "",
+                    f"- Smali files scanned: {len(files)}"]
+          for desc in interfaces:
+              report.append(f"- {desc}: {len(owners[desc])} direct implementors; {len(refs[desc])} references")
+          report += [f"- Listener methods exported: {len(method_rows)}",
+                     f"- ExoPlayer listener registration call sites: {len(registrations)}", "",
+                     "Identify the listener that receives playback state ENDED and trace whether its instance is attached to the Shorts player."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/media3_listeners/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
