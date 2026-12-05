@@ -575,6 +575,75 @@ jobs:
           print('\n'.join(report))
           PY
 
+      - name: Trace Lapyl method callsites and Shorts overlap
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_origin")
+          out.mkdir(parents=True, exist_ok=True)
+          calls = {}
+          shorts = []
+          constructor_users = []
+          for src in root.glob("smali*/**/*.smali"):
+              lines = src.read_text(errors="replace").splitlines()
+              rel = str(src.relative_to(root))
+              i = 0
+              while i < len(lines):
+                  if not lines[i].startswith(".method "):
+                      i += 1
+                      continue
+                  j = i + 1
+                  while j < len(lines) and not lines[j].startswith(".end method"):
+                      j += 1
+                  block = lines[i:j+1]
+                  hits = [(k, x) for k, x in enumerate(block)
+                          if re.search(r"Lapyl;->[^ ]+", x)]
+                  if hits:
+                      rows = []
+                      for k, line in hits:
+                          m = re.search(r"Lapyl;->([^ (]+)(\([^ ]*)?", line)
+                          name = m.group(1) if m else "unknown"
+                          calls.setdefault(name, []).append((rel, i+1, block[0], k+i+1, line.strip()))
+                          lo, hi = max(0, k-8), min(len(block), k+9)
+                          rows.append((k+i+1, block[lo:hi]))
+                          if rel.startswith(("smali/au", "smali_classes")) and any(
+                              token in rel.lower() for token in ("auqb", "auqp", "auon", "auuf")):
+                              shorts.append((rel, i+1, block[0], k+i+1, line.strip()))
+                          if "<init>([B)V" in line:
+                              constructor_users.append((rel, i+1, block[0], k+i+1, line.strip()))
+                      if rows:
+                          pass
+                  i = j + 1
+
+          with (out / "LAPYL_METHOD_CALLSITES.txt").open("w") as fp:
+              for name in sorted(calls):
+                  fp.write(f"## Lapyl->{name} ({len(calls[name])})\n")
+                  for rel, first, sig, no, line in calls[name]:
+                      fp.write(f"===== {rel}:{first} {sig} @ {no} =====\n{line}\n")
+
+          with (out / "LAPYL_SHORTS_OVERLAP.txt").open("w") as fp:
+              for rel, first, sig, no, line in shorts:
+                  fp.write(f"===== {rel}:{first} {sig} @ {no} =====\n{line}\n")
+
+          with (out / "LAPYL_BYTE_ARRAY_CONSTRUCTOR_USERS.txt").open("w") as fp:
+              for rel, first, sig, no, line in constructor_users:
+                  fp.write(f"===== {rel}:{first} {sig} @ {no} =====\n{line}\n")
+
+          report = [
+              "# Lapyl method-callsite trace",
+              f"- Lapyl methods invoked: {len(calls)}",
+              f"- Total Lapyl invocation sites: {sum(map(len, calls.values()))}",
+              f"- Candidate Shorts controller callsites: {len(shorts)}",
+              f"- Lapyl([B) constructor callsites: {len(constructor_users)}",
+              "- No Smali patch was applied."
+          ]
+          (out / "LAPYL_METHOD_CALLSITE_REPORT.md").write_text("\n".join(report) + "\n")
+          print("\n".join(report))
+          PY
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
