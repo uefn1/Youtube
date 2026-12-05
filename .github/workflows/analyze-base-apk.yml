@@ -132,10 +132,12 @@ jobs:
           root = Path("decoded-youtube")
           out = Path("analysis")
           wanted = [
-              "axcz.smali", "auuf.smali", "mgp.smali", "bnxs.smali",
-              "mjo.smali", "ms.smali", "qt.smali", "aizq.smali",
-              "oh.smali", "nw.smali", "myw.smali", "bgq.smali",
-              "asuk.smali", "pyg.smali", "pyh.smali", "akhb.smali",
+              "axcz.smali", "auuf.smali", "auqb.smali", "aupa.smali",
+              "auuu.smali", "auud.smali", "awsi.smali", "auoh.smali",
+              "qie.smali", "mgp.smali", "bnxs.smali", "mjo.smali",
+              "ms.smali", "qt.smali", "aizq.smali", "oh.smali",
+              "nw.smali", "myw.smali", "bgq.smali", "asuk.smali",
+              "pyg.smali", "pyh.smali", "akhb.smali",
               "ReelRecyclerView.smali",
           ]
           all_smali = list(root.glob("smali*/**/*.smali"))
@@ -147,6 +149,59 @@ jobs:
                       dst.parent.mkdir(parents=True, exist_ok=True)
                       dst.write_text(src.read_text(errors="replace"))
                       selected.append((src, dst))
+          # Also copy the actual ReelPlayerView class, wherever it resides.
+          for src in all_smali:
+              if "ReelPlayerView.smali" in str(src):
+                  dst = out / "classes" / src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+                  selected.append((src, dst))
+          # Extract complete methods that interact with the Reel pager/player.
+          method_rows = []
+          method_pattern = re.compile(r"^\\.method\\b")
+          end_pattern = re.compile(r"^\\.end method\\b")
+          target_pattern = re.compile(
+              r"ReelRecyclerView|ReelPlayerView|Laupa;|Lauqb;|onPlaybackEnded|onVideoEnded|VIDEO_ENDED|STATE_ENDED|PLAYER_STATE_ENDED|onPlayerStateChanged|onPlaybackStateChanged",
+              re.I,
+          )
+          for src in all_smali:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if method_pattern.search(line):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if end_pattern.search(line):
+                          body = "\\n".join(x[1] for x in block)
+                          if target_pattern.search(body):
+                              method_rows.append((str(src.relative_to(root)), block[0][0], block[-1][0], body))
+                          block = []
+          method_rows.sort(key=lambda x: (x[0], x[1]))
+          with (out / "METHODS_REEL_PLAYER_PAGER.txt").open("w") as fp:
+              for path, first, last, body in method_rows:
+                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+          # Event/state-related strings and player references across the APK.
+          event_patterns = {
+              "REEL_PLAYER_VIEW": re.compile(r"ReelPlayerView"),
+              "REEL_END_EVENTS": re.compile(r"onPlaybackEnded|onVideoEnded|VIDEO_ENDED|STATE_ENDED|PLAYER_STATE_ENDED|onPlayerStateChanged|onPlaybackStateChanged", re.I),
+              "REEL_PAGER_NAV": re.compile(r"scrollToPosition|smoothScrollToPosition|setCurrentItem|scrollBy\\(", re.I),
+              "REEL_CLASS_REFS": re.compile(r"Laupa;|Lauqb;"),
+          }
+          for label, pattern in event_patterns.items():
+              rows = []
+              for src in all_smali:
+                  try:
+                      lines = src.read_text(errors="replace").splitlines()
+                  except OSError:
+                      continue
+                  for no, line in enumerate(lines, 1):
+                      if pattern.search(line):
+                          rows.append(f"{src.relative_to(root)}:{no}: {line.strip()[:600]}")
+              (out / "xrefs" / f"{label}.txt").write_text("\\n".join(rows) + "\\n")
           # Find every class that references the ReelRecyclerView or auuf types,
           # and every use of the Shorts auto-advance flag.
           patterns = {
