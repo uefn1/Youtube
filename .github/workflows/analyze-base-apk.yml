@@ -158,8 +158,8 @@ jobs:
                   selected.append((src, dst))
           # Extract complete methods that interact with the Reel pager/player.
           method_rows = []
-          method_pattern = re.compile(r"^\\.method\\b")
-          end_pattern = re.compile(r"^\\.end method\\b")
+          method_pattern = re.compile(r"^\.method\b")
+          end_pattern = re.compile(r"^\.end method\b")
           target_pattern = re.compile(
               r"ReelRecyclerView|ReelPlayerView|Laupa;|Lauqb;|onPlaybackEnded|onVideoEnded|VIDEO_ENDED|STATE_ENDED|PLAYER_STATE_ENDED|onPlayerStateChanged|onPlaybackStateChanged",
               re.I,
