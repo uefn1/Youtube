@@ -498,6 +498,44 @@ jobs:
                   i=j+1
           (out/'LAPYL_BYTE_ARRAY_CONSTRUCTOR_CALLS.txt').write_text('\\n\\n'.join(allocs)+'\\n')
 
+          # Inspect Lapyl's byte-array initialization and integer setter,
+          # plus the exact source expression feeding the provider's byte array.
+          lapyl_lines=lapyl.read_text(errors='replace').splitlines()
+          relevant=[]
+          i=0
+          while i < len(lapyl_lines):
+              if not lapyl_lines[i].startswith('.method '):
+                  i += 1
+                  continue
+              j=i+1
+              while j < len(lapyl_lines) and not lapyl_lines[j].startswith('.end method'):
+                  j += 1
+              block=lapyl_lines[i:j+1]
+              sig=block[0]
+              if '([B)V' in sig or '->c(I)V' in sig or ' c(I)V' in sig or any('->c(I)V' in x for x in block):
+                  relevant.append('\\n'.join(f'{k+1}: {x}' for k,x in enumerate(block)))
+              i=j+1
+          (out/'LAPYL_BYTE_ARRAY_AND_INTEGER_METHODS.txt').write_text('\\n\\n'.join(relevant)+'\\n')
+
+          ids_o=[]
+          ids_lines=ids.read_text(errors='replace').splitlines()
+          i=0
+          while i < len(ids_lines):
+              if not ids_lines[i].startswith('.method '):
+                  i += 1
+                  continue
+              j=i+1
+              while j < len(ids_lines) and not ids_lines[j].startswith('.end method'):
+                  j += 1
+              block=ids_lines[i:j+1]
+              if block[0].startswith('.method') and ' o()Ljava/lang/Object;' in block[0]:
+                  for k,x in enumerate(block):
+                      if 'Lapyl;-><init>([B)V' in x:
+                          lo=max(0,k-55); hi=min(len(block),k+30)
+                          ids_o.append('\\n'.join(f'{n+1}: {block[n]}' for n in range(lo,hi)))
+              i=j+1
+          (out/'IDS_O_LAPYL_BYTE_ARRAY_SOURCE.txt').write_text('\\n\\n'.join(ids_o)+'\\n')
+
           report += ['## Registration callsites',f'- Direct calls found: {len(calls)}',
                      f'- Registration implementation methods: {len(method_blocks)}',
                      f'- Lapyl([B) constructor callsite methods: {len(allocs)}',
