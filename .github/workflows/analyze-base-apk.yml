@@ -262,8 +262,8 @@ jobs:
           root = Path("decoded-youtube")
           out = Path("analysis")
           files = list(root.glob("smali*/**/*.smali"))
-          call_pattern = re.compile(r"Lauuf;->am\\(")
-          pager_pattern = re.compile(r"Lauuf;->(?:am|an|Q|R)\\(")
+          call_pattern = re.compile(r"Lauuf;->am\(")
+          pager_pattern = re.compile(r"Lauuf;->(?:am|an|Q|R)\(")
           event_pattern = re.compile(
               r"ENDED|PLAYBACK|PLAYER_STATE|VIDEO_STATE|onState|onPlayback|onVideo|REEL|reel",
               re.I,
@@ -286,7 +286,7 @@ jobs:
                   elif block:
                       block.append((no, line))
                       if line.startswith(".end method"):
-                          body = "\\n".join(x[1] for x in block)
+                          body = "\n".join(x[1] for x in block)
                           header = block[0][1]
                           if call_pattern.search(body):
                               caller_methods.append((rel, block[0][0], block[-1][0], body))
@@ -304,13 +304,13 @@ jobs:
           def write_methods(name, methods):
               with (out / name).open("w") as fp:
                   for path, first, last, body in sorted(methods, key=lambda x: (x[0], x[1])):
-                      fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+                      fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
 
           write_methods("CALLERS_LAUUF_AM.txt", caller_methods)
           write_methods("METHODS_LAUUF_PAGER.txt", pager_methods)
           write_methods("CANDIDATE_PLAYBACK_CALLBACKS.txt", event_methods)
           (out / "xrefs" / "LAUUF_AM_CALLS.txt").write_text(
-              "\\n".join(rows) + "\\n"
+              "\n".join(rows) + "\n"
           )
           summary = [
               "# Shorts next-page call trace",
@@ -324,7 +324,7 @@ jobs:
               "Inspect CANDIDATE_PLAYBACK_CALLBACKS.txt for playback completion/state callbacks.",
               "A text match is not proof of a real end-of-video callback; validate control flow before patching.",
           ]
-          (out / "SHORTS_NEXT_TRACE.md").write_text("\\n".join(summary) + "\\n")
+          (out / "SHORTS_NEXT_TRACE.md").write_text("\n".join(summary) + "\n")
           PY
           cat analysis/SHORTS_NEXT_TRACE.md >> "$GITHUB_STEP_SUMMARY"
 
