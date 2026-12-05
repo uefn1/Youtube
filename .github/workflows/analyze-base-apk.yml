@@ -176,14 +176,14 @@ jobs:
                   elif block:
                       block.append((no, line))
                       if end_pattern.search(line):
-                          body = "\\n".join(x[1] for x in block)
+                          body = "\n".join(x[1] for x in block)
                           if target_pattern.search(body):
                               method_rows.append((str(src.relative_to(root)), block[0][0], block[-1][0], body))
                           block = []
           method_rows.sort(key=lambda x: (x[0], x[1]))
           with (out / "METHODS_REEL_PLAYER_PAGER.txt").open("w") as fp:
               for path, first, last, body in method_rows:
-                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
           # Event/state-related strings and player references across the APK.
           event_patterns = {
               "REEL_PLAYER_VIEW": re.compile(r"ReelPlayerView"),
@@ -201,7 +201,7 @@ jobs:
                   for no, line in enumerate(lines, 1):
                       if pattern.search(line):
                           rows.append(f"{src.relative_to(root)}:{no}: {line.strip()[:600]}")
-              (out / "xrefs" / f"{label}.txt").write_text("\\n".join(rows) + "\\n")
+              (out / "xrefs" / f"{label}.txt").write_text("\n".join(rows) + "\n")
           # Find every class that references the ReelRecyclerView or auuf types,
           # and every use of the Shorts auto-advance flag.
           patterns = {
