@@ -180,6 +180,73 @@ jobs:
           print("\n".join(report))
           PY
 
+      - name: Trace Laqoe Lapyl provider origins
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/laqoe_origin")
+          target = root / "smali/idt.smali"
+          text = target.read_text(errors="replace")
+          lines = text.splitlines()
+
+          # Keep the complete object-construction method so register moves can
+          # be followed without guessing from isolated assignments.
+          start = next(i for i, line in enumerate(lines) if ".method final aK()Laqoe;" in line)
+          end = next(i for i in range(start, len(lines)) if lines[i].startswith(".end method"))
+          method = lines[start:end + 1]
+          (out / "LAQOE_PROVIDER_METHOD_FULL.txt").write_text(
+              "\n".join(f"{i + 1}: {line}" for i, line in enumerate(method, start)) + "\n"
+          )
+
+          # Extract all provider field reads, casts, and moves in the method.
+          origins = []
+          for i, line in enumerate(method):
+              if "->pq()Ljava/lang/Object;" in line:
+                  window = method[i:min(i + 5, len(method))]
+                  origins.append(f"\n--- provider sequence near source line {start + i + 1} ---")
+                  origins.extend(f"{start + j + 1}: {x}" for j, x in enumerate(window, i))
+          (out / "LAQOE_PROVIDER_READS.txt").write_text("\n".join(origins) + "\n")
+
+          # Find the Laqoa factory method that constructs Laqfz and retain its
+          # complete body to map Laqoe.Q/T into Laqfz constructor parameters.
+          candidates = []
+          for src in root.glob("smali*/**/*.smali"):
+              data = src.read_text(errors="replace")
+              if "Laqfz;-><init>(" not in data or "Laqoe;->Q:Lapyl;" not in data:
+                  continue
+              ls = data.splitlines()
+              for i, line in enumerate(ls):
+                  if not line.startswith(".method "):
+                      continue
+                  j = i + 1
+                  while j < len(ls) and not ls[j].startswith(".end method"):
+                      j += 1
+                  body = ls[i:j + 1]
+                  joined = "\n".join(body)
+                  if "Laqfz;-><init>(" in joined and "Laqoe;->Q:Lapyl;" in joined:
+                      candidates.append((src, i, j, body))
+          with (out / "LAQOE_TO_LAQFZ_FACTORY.txt").open("w") as fp:
+              for src, i, j, body in candidates:
+                  fp.write(f"\n===== {src}:{i + 1}-{j + 1} =====\n")
+                  fp.write("\n".join(f"{n + 1}: {line}" for n, line in enumerate(body, i)) + "\n")
+
+          report = [
+              "# Laqoe provider-origin trace",
+              f"- Constructor method: {target}",
+              f"- Laqoe provider reads captured: {len(origins)}",
+              f"- Laqoe-to-Laqfz factory methods: {len(candidates)}",
+              "Use LAQOE_PROVIDER_METHOD_FULL.txt to follow final register shuffles backwards.",
+              "Use LAQOE_TO_LAQFZ_FACTORY.txt to map Q/T into Laqfz constructor arguments.",
+              "No smali patch was applied."
+          ]
+          (out / "PROVIDER_ORIGIN_REPORT.md").write_text("\n".join(report) + "\n")
+          print("\n".join(report))
+          PY
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
