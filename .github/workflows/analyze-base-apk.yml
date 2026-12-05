@@ -536,6 +536,37 @@ jobs:
               i=j+1
           (out/'IDS_O_LAPYL_BYTE_ARRAY_SOURCE.txt').write_text('\\n\\n'.join(ids_o)+'\\n')
 
+          # Find every use of the Lapyl type and the exact methods that
+          # read/write its fields. Keep this focused to direct type references.
+          refs=[]
+          field_refs=[]
+          for src in root.glob('smali*/**/*.smali'):
+              data=src.read_text(errors='replace').splitlines()
+              i=0
+              while i < len(data):
+                  if not data[i].startswith('.method '):
+                      i += 1
+                      continue
+                  j=i+1
+                  while j < len(data) and not data[j].startswith('.end method'):
+                      j += 1
+                  block=data[i:j+1]
+                  hits=[(k,x) for k,x in enumerate(block) if 'Lapyl;' in x]
+                  if hits:
+                      refs.append(f'===== {src.relative_to(root)}:{i+1}-{j+1} {block[0]} =====\\n'+'\\n'.join(f'{k+i+1}: {x}' for k,x in hits))
+                  fhits=[(k,x) for k,x in enumerate(block) if re.search(r'Lapyl;->(?:a:I|b:Ljava/lang/Object;|c:Ljava/lang/Object;)',x)]
+                  if fhits:
+                      lo=max(0,min(k for k,x in fhits)-12)
+                      hi=min(len(block),max(k for k,x in fhits)+13)
+                      field_refs.append(f'===== {src.relative_to(root)}:{i+1}-{j+1} {block[0]} =====\\n'+'\\n'.join(f'{k+i+1}: {block[k]}' for k in range(lo,hi)))
+                  i=j+1
+          (out/'LAPYL_TYPE_REFERENCE_METHODS.txt').write_text('\\n\\n'.join(refs)+'\\n')
+          (out/'LAPYL_FIELD_ACCESS_CONTEXTS.txt').write_text('\\n\\n'.join(field_refs)+'\\n')
+
+          report += ['## Registration callsites',f'- Direct calls found: {len(calls)}',
+                     f'- Lapyl type-reference methods: {len(refs)}',
+                     f'- Lapyl field-access methods: {len(field_refs)}',
+                     '- No Smali patch was applied.']
           report += ['## Registration callsites',f'- Direct calls found: {len(calls)}',
                      f'- Registration implementation methods: {len(method_blocks)}',
                      f'- Lapyl([B) constructor callsite methods: {len(allocs)}',
