@@ -1195,6 +1195,71 @@ jobs:
           PY
           cat analysis/ended_event/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Trace media-engine ENDED enum references and Shorts callers
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/media_engine_state
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/media_engine_state")
+          files = list(root.glob("smali*/**/*.smali"))
+          descriptors = ("Lbkvw;", "Lbuuf;")
+          hits = []
+          methods = []
+          focused = []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              block = []
+              for no, line in enumerate(lines, 1):
+                  if any(d in line for d in descriptors):
+                      hits.append(f"{rel}:{no}: {line.strip()[:500]}")
+                  if line.startswith(".method "):
+                      block = [(no, line)]
+                  elif block:
+                      block.append((no, line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if any(d in body for d in descriptors):
+                              methods.append((rel, block[0][0], block[-1][0], body))
+                              if src.name in {"auqb.smali", "auuf.smali", "auuu.smali",
+                                              "auqp.smali", "auon.smali"}:
+                                  focused.append((rel, block[0][0], block[-1][0], body))
+                          block = []
+
+          (out / "STATE_ENUM_REFS.txt").write_text("\n".join(hits[:30000]) + "\n")
+          with (out / "STATE_ENUM_METHODS.txt").open("w") as fp:
+              for path, first, last, body in methods[:1000]:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+          with (out / "SHORTS_STATE_ENUM_METHODS.txt").open("w") as fp:
+              for path, first, last, body in focused:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+
+          # Export enum definitions and classes that declare event conversion methods.
+          for desc, name in (("Lbkvw;", "bkvw.smali"), ("Lbuuf;", "buuf.smali")):
+              for src in files:
+                  if src.name == name:
+                      dst = out / "classes" / src.relative_to(root)
+                      dst.parent.mkdir(parents=True, exist_ok=True)
+                      dst.write_text(src.read_text(errors="replace"))
+
+          report = ["# Media engine state enum trace", "",
+                    f"- Smali files scanned: {len(files)}",
+                    f"- State enum references: {len(hits)}",
+                    f"- Methods using state enums: {len(methods)}",
+                    f"- Shorts pager/player methods using state enums: {len(focused)}", "",
+                    "Look for the state transition producer and a registered listener path to Lauuf.am()."]
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
+          PY
+          cat analysis/media_engine_state/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
