@@ -1413,6 +1413,88 @@ jobs:
           PY
           cat analysis/analytics_listener/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Map Reel player callback interfaces and registrations
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/reel_callback_map/interfaces analysis/reel_callback_map/implementors
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("decoded-youtube")
+          out = Path("analysis/reel_callback_map")
+          files = list(root.glob("smali*/**/*.smali"))
+          descriptors = {"Laqnp;", "Laqmi;", "Laqcn;", "Ldfl;", "Laqml;", "Lafnh;"}
+          headers = {}
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              head = lines[:100]
+              cls = next((x.split()[-1] for x in head if x.startswith(".class ")), None)
+              if cls:
+                  headers[cls] = (src, head)
+
+          report = ["# Reel player callback interface map", "",
+                    f"- Smali files scanned: {len(files)}"]
+          for desc in sorted(descriptors):
+              safe = desc[1:-1].replace("/", "_")
+              decl = next((p for p,(s,h) in headers.items()
+                           if p == desc and any(x.startswith(".class ") and "interface" in x for x in h)), None)
+              impls = []
+              for cls,(src,head) in headers.items():
+                  if any(x.strip() == ".implements " + desc for x in head):
+                      impls.append(src)
+              report.append(f"- {desc}: interface_declared={bool(decl)}, direct_implementors={len(impls)}")
+              if decl:
+                  src = headers[decl][0]
+                  (out/"interfaces"/(safe+".smali")).write_text(src.read_text(errors="replace"))
+              for src in impls:
+                  dst = out/"implementors"/safe/src.relative_to(root)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  dst.write_text(src.read_text(errors="replace"))
+
+          # Extract complete methods from Laqfz and its immediate collaborators
+          # that invoke ExoPlayer, dispatch player state, or touch the Reel pager.
+          target_names = {"aqfz.smali", "aqfh.smali", "aqgh.smali", "aqfl.smali",
+                          "aqfk.smali", "aqfw.smali", "aqgs.smali", "auqb.smali",
+                          "auuf.smali", "auuu.smali", "auqp.smali"}
+          methods = []
+          registrations = []
+          for src in files:
+              if src.name not in target_names:
+                  continue
+              lines = src.read_text(errors="replace").splitlines()
+              block = []
+              for no,line in enumerate(lines,1):
+                  if line.startswith(".method "):
+                      block = [(no,line)]
+                  elif block:
+                      block.append((no,line))
+                      if line.startswith(".end method"):
+                          body = "\n".join(x[1] for x in block)
+                          if re.search(r"ExoPlayer;->|Lauuf;->|Lauqb;->|Laqnp;|Laqmi;|Laqcn;|Ldfl;|Laqml;|Lafnh;|PlayerState|ENDED|PlaybackState", body, re.I):
+                              methods.append((str(src.relative_to(root)),block[0][0],block[-1][0],body))
+                          if re.search(r"ExoPlayer;->", body):
+                              registrations.append((str(src.relative_to(root)),block[0][0],block[0][1],body))
+                          block=[]
+          with (out/"PLAYER_AND_PAGER_METHODS.txt").open("w") as fp:
+              for path,first,last,body in methods:
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+          with (out/"EXOPLAYER_METHODS.txt").open("w") as fp:
+              for path,first,header,body in registrations:
+                  fp.write(f"\n===== {path}:{first} {header} =====\n{body}\n")
+          report += ["", f"- Relevant methods exported: {len(methods)}",
+                     f"- Methods containing ExoPlayer calls: {len(registrations)}",
+                     "- Interface implementation classes and full method bodies are in interfaces/ and implementors/.",
+                     "- PLAYER_AND_PAGER_METHODS.txt contains player/pager callback candidates with surrounding control flow.",
+                     "- EXOPLAYER_METHODS.txt isolates methods that invoke ExoPlayer APIs."]
+          (out/"REPORT.md").write_text("\n".join(report)+"\n")
+          PY
+          cat analysis/reel_callback_map/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload focused analysis
         uses: actions/upload-artifact@v4
         with:
