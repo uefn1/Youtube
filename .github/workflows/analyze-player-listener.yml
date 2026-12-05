@@ -400,6 +400,84 @@ jobs:
           print("\n".join(report))
           PY
 
+      - name: Trace Shorts reel player state object and attach lifecycle
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/player-listener/reel-lifecycle
+          python - <<'PY'
+          from pathlib import Path
+          root = Path("decoded-youtube")
+          out = Path("analysis/player-listener/reel-lifecycle")
+          files = list(root.glob("smali*/**/*.smali"))
+          targets = {"auve", "autp", "auqj", "auuf", "auti", "auug", "aulz", "auvn"}
+          types = ("Lauve;", "Lautp;", "Lauqj;", "Lauuf;", "Lauti;", "Lauug;")
+          signals = (
+              "STATE_ENDED", "MEDIA_ENGINE_PLAYER_STATE_ENDED",
+              "PLAYER_PLAYBACK_STATE_ENDED", "onPlaybackStateChanged",
+              "onPlayerStateChanged", "onYouTubePlayerStateEvent",
+              "handleYouTubePlayerStateEvent", "onCompletion", "onEnded",
+              "PlaybackState", "PlayerState", "playerState", "playbackState",
+              "onStateChanged", "onVideoEnded", "ended"
+          )
+          class_bodies, ref_methods, state_methods, class_headers = [], [], [], []
+          for src in files:
+              try:
+                  lines = src.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              rel = str(src.relative_to(root))
+              if src.stem in targets:
+                  class_headers.append(
+                      f"===== {rel} =====\n" +
+                      "\n".join(f"{i+1}: {x}" for i,x in enumerate(lines[:220]) if x.startswith((".class", ".super", ".implements", ".field")))
+                  )
+                  class_bodies.append(
+                      f"===== {rel} =====\n" +
+                      "\n".join(f"{i+1}: {x}" for i,x in enumerate(lines))
+                  )
+              i = 0
+              while i < len(lines):
+                  if not lines[i].startswith(".method "):
+                      i += 1
+                      continue
+                  j = i+1
+                  while j < len(lines) and not lines[j].startswith(".end method"):
+                      j += 1
+                  b = lines[i:j+1]
+                  body = "\n".join(b)
+                  tref = [t for t in types if t in body]
+                  sig = [t for t in signals if t in body]
+                  if tref:
+                      ref_methods.append(
+                          f"===== {rel}:{i+1}-{j+1} {b[0]} =====\n" +
+                          "\n".join(f"{i+k+1}: {x}" for k,x in enumerate(b)) +
+                          f"\nTYPE REFS: {', '.join(tref)}"
+                      )
+                  if sig:
+                      state_methods.append(
+                          f"===== {rel}:{i+1}-{j+1} {b[0]} =====\n" +
+                          "\n".join(f"{i+k+1}: {x}" for k,x in enumerate(b)) +
+                          f"\nSTATE SIGNALS: {', '.join(sig)}"
+                      )
+                  i = j+1
+          (out/"REEL_PLAYER_CLASS_HEADERS_FIELDS.txt").write_text("\n\n".join(class_headers))
+          (out/"REEL_PLAYER_LIFECYCLE_CLASS_BODIES.txt").write_text("\n\n".join(class_bodies))
+          (out/"REEL_PLAYER_TYPE_REFERENCE_METHODS.txt").write_text("\n\n".join(ref_methods))
+          (out/"REEL_PLAYER_STATE_SIGNAL_METHODS.txt").write_text("\n\n".join(state_methods))
+          report = [
+              "# Reel player lifecycle trace",
+              f"- Smali files scanned: {len(files)}",
+              f"- Candidate class bodies: {len(class_bodies)}",
+              f"- Methods referencing reel player/controller types: {len(ref_methods)}",
+              f"- Methods containing playback state/end signals: {len(state_methods)}",
+              "",
+              "Determine whether Lauve is the per-reel player, how Lautp attaches it, and where its terminal state is propagated.",
+              "No Smali patch applied."
+          ]
+          (out/"REPORT.md").write_text("\n".join(report)+"\n")
+          print("\n".join(report))
+          PY
+
       - name: Upload player listener trace
         uses: actions/upload-artifact@v4
         with:
