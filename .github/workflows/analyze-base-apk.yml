@@ -68,7 +68,6 @@ jobs:
           mkdir -p analysis/laqoe_origin
           python - <<'PY'
           from pathlib import Path
-          import re
 
           root = Path("decoded-youtube")
           out = Path("analysis/laqoe_origin")
@@ -657,10 +656,10 @@ jobs:
               "auqb.smali", "auuf.smali", "auon.smali", "auqp.smali"
           }
           patterns = [
-              re.compile(r"Laqvt;|Laqvu;|Laqvv;|Laqvw;"),
-              re.compile(r"Lauuf;->am\\("),
-              re.compile(r"PlayerState|PLAYER_STATE|STATE_ENDED|ENDED"),
-              re.compile(r"OnPlayerStateChanged|onPlayerStateChanged|onPlaybackStateChanged"),
+              "Laqvt;", "Laqvu;", "Laqvv;", "Laqvw;",
+              "Lauuf;->am(",
+              "PlayerState", "PLAYER_STATE", "STATE_ENDED", "ENDED",
+              "OnPlayerStateChanged", "onPlayerStateChanged", "onPlaybackStateChanged",
           ]
           selected = []
           all_callback_refs = []
@@ -677,7 +676,7 @@ jobs:
                       j += 1
                   block = lines[i:j+1]
                   body = "\\n".join(block)
-                  hits = [p.pattern for p in patterns if p.search(body)]
+                  hits = [p for p in patterns if p in body]
                   if hits:
                       record = f"===== {rel}:{i+1} {block[0]} =====\\n" + "\\n".join(
                           f"{k+1}: {line}" for k,line in enumerate(block)
