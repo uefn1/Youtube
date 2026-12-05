@@ -633,7 +633,7 @@ jobs:
                   data = src.read_text(errors="replace")
               except OSError:
                   continue
-              if re.search(r"^\\.class .*" + re.escape(descriptor) + r"$", data, re.M):
+              if re.search(r"^\.class .*" + re.escape(descriptor) + r"$", data, re.M):
                   owners.append(src)
               for no, line in enumerate(data.splitlines(), 1):
                   if descriptor in line:
@@ -660,7 +660,7 @@ jobs:
                   elif block:
                       block.append((no, line))
                       if line.startswith(".end method"):
-                          body = "\\n".join(x[1] for x in block)
+                          body = "\n".join(x[1] for x in block)
                           if re.search(r"Player|Callback|Listener|State|Ended|Reel|Lauuf;|Lauqb;", body, re.I):
                               method_rows.append((str(src.relative_to(root)), block[0][0],
                                                   block[-1][0], body))
@@ -668,16 +668,16 @@ jobs:
 
           with (out / "REEL_PLAYER_VIEW_METHODS.txt").open("w") as fp:
               for path, first, last, body in method_rows:
-                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n{body}\\n")
-          (out / "REEL_PLAYER_VIEW_MEMBERS.txt").write_text("\\n".join(member_rows) + "\\n")
-          (out / "REEL_PLAYER_VIEW_REFS.txt").write_text("\\n".join(refs) + "\\n")
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n{body}\n")
+          (out / "REEL_PLAYER_VIEW_MEMBERS.txt").write_text("\n".join(member_rows) + "\n")
+          (out / "REEL_PLAYER_VIEW_REFS.txt").write_text("\n".join(refs) + "\n")
 
           # Find direct call sites for player state listeners and ReelPlayerView
           # methods in the actual view class, if the class was resolved.
           method_names = set()
           for src in owners:
               for line in src.read_text(errors="replace").splitlines():
-                  m = re.match(r"\\.method[^ ]* .*? ([^ (]+)\\(", line)
+                  m = re.match(r"\.method[^ ]* .*? ([^ (]+)\(", line)
                   if m:
                       method_names.add(m.group(1))
           call_rows = []
@@ -689,17 +689,17 @@ jobs:
               for no, line in enumerate(lines, 1):
                   if descriptor in line or ("ReelPlayerView;->" in line):
                       call_rows.append(f"{src.relative_to(root)}:{no}: {line.strip()[:500]}")
-          (out / "REEL_PLAYER_VIEW_CALLS.txt").write_text("\\n".join(call_rows) + "\\n")
+          (out / "REEL_PLAYER_VIEW_CALLS.txt").write_text("\n".join(call_rows) + "\n")
 
           (out / "REPORT.md").write_text(
-              "# ReelPlayerView resolution\\n\\n"
-              f"- Smali files scanned: {len(files)}\\n"
-              f"- Exact ReelPlayerView class declarations found: {len(owners)}\\n"
-              f"- Descriptor references: {len(refs)}\\n"
-              f"- Player/listener-related methods exported: {len(method_rows)}\\n"
-              f"- Player/listener-related fields: {len(member_rows)}\\n\\n"
-              "Use the resolved class implementation to identify the player object and event wiring.\\n"
-              "If no class declaration is found, the view may be provided by a dependency outside the APK smali.\\n"
+              "# ReelPlayerView resolution\n\n"
+              f"- Smali files scanned: {len(files)}\n"
+              f"- Exact ReelPlayerView class declarations found: {len(owners)}\n"
+              f"- Descriptor references: {len(refs)}\n"
+              f"- Player/listener-related methods exported: {len(method_rows)}\n"
+              f"- Player/listener-related fields: {len(member_rows)}\n\n"
+              "Use the resolved class implementation to identify the player object and event wiring.\n"
+              "If no class declaration is found, the view may be provided by a dependency outside the APK smali.\n"
           )
           PY
           cat analysis/reel_view/REPORT.md >> "$GITHUB_STEP_SUMMARY"
