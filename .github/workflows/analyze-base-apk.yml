@@ -1706,7 +1706,7 @@ jobs:
           root = Path("decoded-youtube")
           out = Path("analysis/laqoe_origin")
           files = list(root.glob("smali*/**/*.smali"))
-          target = re.compile(r"Laqoe;-><init>\\(")
+          target = re.compile(r"Laqoe;-><init>\(")
           callsites = []
           lapyl_sites = []
           for src in files:
@@ -1722,7 +1722,7 @@ jobs:
                   elif block:
                       block.append((no, line))
                       if line.startswith(".end method"):
-                          body = "\\n".join(x[1] for x in block)
+                          body = "\n".join(x[1] for x in block)
                           if target.search(body):
                               callsites.append((rel, block[0][0], block[-1][0], block))
                           if "new-instance" in body and "Lapyl;" in body:
@@ -1731,15 +1731,15 @@ jobs:
 
           with (out / "LAQOE_CONSTRUCTION_CALLSITES.txt").open("w") as fp:
               for path, first, last, block in callsites:
-                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n")
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n")
                   for no, line in block:
-                      fp.write(f"{no}: {line}\\n")
+                      fp.write(f"{no}: {line}\n")
 
           with (out / "LAPYL_ALLOCATION_METHODS.txt").open("w") as fp:
               for path, first, last, block in lapyl_sites:
-                  fp.write(f"\\n===== {path}:{first}-{last} =====\\n")
+                  fp.write(f"\n===== {path}:{first}-{last} =====\n")
                   for no, line in block:
-                      fp.write(f"{no}: {line}\\n")
+                      fp.write(f"{no}: {line}\n")
 
           # Resolve the two Laqoe Lapyl constructor parameters (p26 and p36)
           # to the actual register values at the sole constructor call site.
@@ -1748,14 +1748,14 @@ jobs:
               for idx, (no, line) in enumerate(block):
                   if not target.search(line):
                       continue
-                  m = re.search(r"\\{([^}]+)\\}", line)
+                  m = re.search(r"\{([^}]+)\}", line)
                   if not m:
                       provenance.append(f"{path}:{no}: unsupported invoke form: {line.strip()}")
                       continue
                   regs = [x.strip() for x in m.group(1).split("..")]
                   if len(regs) == 2:
                       def regnum(x):
-                          z = re.fullmatch(r"([vp])(\\d+)", x)
+                          z = re.fullmatch(r"([vp])(\d+)", x)
                           return (z.group(1), int(z.group(2))) if z else None
                       a, b = map(regnum, regs)
                       if not a or not b or a[0] != b[0]:
@@ -1771,15 +1771,14 @@ jobs:
                           continue
                       reg = passed[param]
                       provenance.append(f"  Laqoe parameter p{param} <- {reg}")
-                      # Include all recent writes to this register and direct move aliases.
                       writes = []
                       for prior_no, prior in block[:idx]:
-                          if re.search(rf"\\b{re.escape(reg)}\\b", prior) and re.search(
-                              rf"\\b(?:move-object|move|const|new-instance|iget-object|sget-object|check-cast)\\b", prior):
+                          if re.search(rf"\b{re.escape(reg)}\b", prior) and re.search(
+                              r"\b(?:move-object|move|const|new-instance|iget-object|sget-object|check-cast)\b", prior):
                               writes.append((prior_no, prior.strip()))
                       for prior_no, prior in writes[-18:]:
                           provenance.append(f"    {prior_no}: {prior}")
-          (out / "ARGUMENT_REGISTER_PROVENANCE.txt").write_text("\\n".join(provenance) + "\\n")
+          (out / "ARGUMENT_REGISTER_PROVENANCE.txt").write_text("\n".join(provenance) + "\n")
 
           report = [
               "# Laqoe constructor argument provenance",
@@ -1792,7 +1791,7 @@ jobs:
               "p26 is stored in Laqoe.T; p36 is stored in Laqoe.Q.",
               "A register assignment is a provenance lead; follow move aliases and provider return values before assigning semantic meaning.",
           ]
-          (out / "REPORT.md").write_text("\\n".join(report) + "\\n")
+          (out / "REPORT.md").write_text("\n".join(report) + "\n")
           PY
           cat analysis/laqoe_origin/REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
