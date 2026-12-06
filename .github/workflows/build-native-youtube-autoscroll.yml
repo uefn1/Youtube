@@ -201,73 +201,10 @@ jobs:
           PY
           test -s youtube-autoscroll-unsigned.apk
 
-      - name: Rename package id for side-by-side installation
+      - name: Rename package id and provider authorities for side-by-side installation
         run: |
           set -euo pipefail
-          python - <<'PY'
-          import hashlib
-          import shutil
-          import struct
-          import zipfile
-          from pathlib import Path
-
-          old = "com.google.android.youtube"
-          new = "com.google.android.youtub3"
-          assert len(old.encode()) == len(new.encode())
-          assert len(old.encode("utf-16le")) == len(new.encode("utf-16le"))
-          replacements = [
-              (old.encode(), new.encode()),
-              (old.replace(".", "/").encode(), new.replace(".", "/").encode()),
-              (old.encode("utf-16le"), new.encode("utf-16le")),
-              (old.replace(".", "/").encode("utf-16le"), new.replace(".", "/").encode("utf-16le")),
-          ]
-
-          source = Path("youtube-autoscroll-unsigned.apk")
-          output = Path("youtube-autoscroll-renamed-unsigned.apk")
-          changed = 0
-          dex_changed = []
-
-          with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(output, "w", allowZip64=True) as rebuilt:
-              for entry in original.infolist():
-                  name = entry.filename
-                  upper = name.upper()
-                  base = upper.rsplit("/", 1)[-1]
-                  if upper.startswith("META-INF/") and (
-                      base == "MANIFEST.MF" or base.endswith((".SF", ".RSA", ".DSA", ".EC"))
-                  ):
-                      continue
-
-                  data = original.read(entry)
-                  before = data
-                  for a, b in replacements:
-                      data = data.replace(a, b)
-
-                  if data != before:
-                      changed += 1
-                      if name.endswith(".dex"):
-                          if len(data) < 0x70 or data[:4] != b"dex\\n":
-                              raise SystemExit(f"Unexpected DEX header in {name}")
-                          # Recompute DEX SHA-1 signature and Adler-32 checksum.
-                          data = data[:12] + hashlib.sha1(data[32:]).digest() + data[32:]
-                          data = data[:8] + struct.pack("<I", __import__("zlib").adler32(data[12:]) & 0xffffffff) + data[12:]
-                          dex_changed.append(name)
-                  rebuilt.writestr(entry, data)
-
-          with zipfile.ZipFile(output, "r") as apk:
-              if apk.testzip() is not None:
-                  raise SystemExit("ZIP integrity check failed after package rename")
-              manifest = apk.read("AndroidManifest.xml")
-              if new.encode() not in manifest and new.encode("utf-16le") not in manifest:
-                  raise SystemExit("Renamed package ID not found in binary AndroidManifest.xml")
-              if old.encode() in manifest or old.encode("utf-16le") in manifest:
-                  raise SystemExit("Old package ID still present in binary AndroidManifest.xml")
-              if "classes6.dex" not in dex_changed:
-                  raise SystemExit("Expected classes6.dex package references were not updated")
-
-          output.replace(source)
-          print(f"Renamed app ID: {old} -> {new}")
-          print(f"Updated {changed} APK entries; recomputed DEX headers: {dex_changed}")
-          PY
+          python scripts/rename_apk_package.py youtube-autoscroll-unsigned.apk
 
       - name: Locate Android SDK signing tools
         run: |
