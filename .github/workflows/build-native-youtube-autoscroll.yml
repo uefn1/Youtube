@@ -28,6 +28,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+
       - name: Download and verify official YouTube APK
         env:
           APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
@@ -206,89 +212,10 @@ jobs:
           set -euo pipefail
           python scripts/rename_apk_package.py youtube-autoscroll-unsigned.apk
 
-      - name: Run APK, DEX, Manifest and Smali inspections in parallel
+      - name: Run concurrent Go APK validation
         run: |
           set -euo pipefail
-          mkdir -p validation-logs
-
-          # 1) ZIP integrity, duplicate entries, all DEX headers and checksums.
-          (
-            python - <<'PY'
-            from pathlib import Path
-            import hashlib, struct, zlib, zipfile
-
-            required = ["classes.dex"] + [f"classes{n}.dex" for n in range(2, 9)]
-            def validate_dex(name, data):
-                if len(data) < 112 or data[:4] != b"dex\\n" or data[7] != 0:
-                    raise SystemExit(f"{name}: invalid DEX magic/header")
-                version = data[4:7]
-                if not version.isdigit():
-                    raise SystemExit(f"{name}: invalid DEX version")
-                checksum = struct.unpack_from("<I", data, 8)[0]
-                signature = data[12:32]
-                file_size, header_size, endian_tag = struct.unpack_from("<III", data, 32)
-                if file_size != len(data) or header_size != 112 or endian_tag != 0x12345678:
-                    raise SystemExit(f"{name}: invalid DEX size/header/endian")
-                if signature != hashlib.sha1(data[32:]).digest():
-                    raise SystemExit(f"{name}: SHA-1 mismatch")
-                if checksum != (zlib.adler32(data[12:]) & 0xffffffff):
-                    raise SystemExit(f"{name}: Adler32 mismatch")
-                count, offset = struct.unpack_from("<II", data, 56)
-                if count and (offset < 112 or offset + count * 4 > len(data)):
-                    raise SystemExit(f"{name}: string_ids table out of bounds")
-                print(f"PASS {name}: DEX {version.decode()}, checksums and header valid")
-
-            with zipfile.ZipFile("youtube-base.apk") as original, zipfile.ZipFile("youtube-autoscroll-unsigned.apk") as apk:
-                for archive, label in ((original, "base"), (apk, "patched")):
-                    bad = archive.testzip()
-                    if bad:
-                        raise SystemExit(f"{label}: corrupt ZIP entry {bad}")
-                    names = archive.namelist()
-                    if len(names) != len(set(names)):
-                        raise SystemExit(f"{label}: duplicate ZIP entries")
-                if not set(required).issubset(original.namelist()) or not set(required).issubset(apk.namelist()):
-                    raise SystemExit("Required multidex entries are missing")
-                for name in required:
-                    data = apk.read(name)
-                    validate_dex(name, data)
-                    if name != "classes6.dex" and data != original.read(name):
-                        raise SystemExit(f"{name}: unexpected modification")
-                if apk.read("classes6.dex") == original.read("classes6.dex"):
-                    raise SystemExit("classes6.dex was not modified")
-            print("PASS: ZIP integrity and only classes6.dex changed")
-            PY
-          ) > validation-logs/dex.log 2>&1 &
-          p1=$!
-
-          # 2) Decode final unsigned APK and validate package manifest.
-          (
-            java -Xmx6g -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o static-check-decoded
-            grep -F 'package="com.google.android.youtub3"' static-check-decoded/AndroidManifest.xml
-            echo "PASS: decoded manifest package ID"
-          ) > validation-logs/manifest.log 2>&1 &
-          p2=$!
-
-          # 3) Independently decode final unsigned APK and validate executable Smali.
-          (
-            java -Xmx6g -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o smali-check-decoded
-            f=smali-check-decoded/smali_classes6/auqa.smali
-            grep -F 'invoke-virtual {v0}, Lauqb;->ac()V' "$f"
-            grep -F 'const/4 v2, 0x7' "$f"
-            grep -F 'if-eqz v6, :auto_next_done' "$f"
-            grep -F 'if-nez v7, :auto_next_done' "$f"
-            echo "PASS: ENDED detection, duplicate-navigation guards and fallback call"
-          ) > validation-logs/smali.log 2>&1 &
-          p3=$!
-
-          status=0
-          wait "$p1" || status=1
-          wait "$p2" || status=1
-          wait "$p3" || status=1
-          for f in validation-logs/*.log; do
-            echo "===== $f ====="
-            cat "$f"
-          done
-          test "$status" -eq 0
+          go run ./scripts/validate_apk.go
 
       - name: Locate Android SDK signing tools
         run: |
