@@ -47,37 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           java -Xmx6g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
-          test -f static-check-decoded/smali_classes6/auqa.smali
-
-      - name: Diagnose Application and Primes initialization paths
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          from pathlib import Path
-
-          root = Path("decoded-youtube")
-          targets = []
-          for path in root.rglob("*.smali"):
-              text = path.read_text(errors="replace")
-              if "YouTubeTikTokRoot_Application" in text and path.name.endswith("Application.smali"):
-                  targets.append(path)
-              if path.name == "aake.smali":
-                  print(f"\\n===== PRIMES TRACKER: {path} =====")
-                  lines = text.splitlines()
-                  for i, line in enumerate(lines):
-                      if ".method" in line and ("onActivityDestroyed" in line or " a(" in line):
-                          print("\\n".join(lines[max(0, i-3):min(len(lines), i+100)]))
-          if not targets:
-              for path in root.rglob("*.smali"):
-                  if path.name.endswith("Application.smali") and "YouTubeTikTokRoot_Application" in path.read_text(errors="replace"):
-                      targets.append(path)
-          for path in targets:
-              print(f"\\n===== APP APPLICATION CLASS: {path} =====")
-              lines = path.read_text(errors="replace").splitlines()
-              for i, line in enumerate(lines):
-                  if ".method" in line and (" onCreate(" in line or "onCreate()V" in line):
-                      print("\\n".join(lines[i:min(len(lines), i+260)]))
-          PY
+          test -f decoded-youtube/smali_classes6/auqa.smali
 
       - name: Patch Shorts ENDED event with next-page fallback
         run: |
@@ -85,7 +55,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
 
-          path = Path("static-check-decoded/smali_classes6/auqa.smali")
+          path = Path("decoded-youtube/smali_classes6/auqa.smali")
           source = path.read_text()
           start_marker = ".method public final a(Lasms;)V"
           start = source.find(start_marker)
@@ -236,85 +206,88 @@ jobs:
           set -euo pipefail
           python scripts/rename_apk_package.py youtube-autoscroll-unsigned.apk
 
-      - name: Static validation of APK and all DEX files
+      - name: Run APK, DEX, Manifest and Smali inspections in parallel
         run: |
           set -euo pipefail
-          python - <<'PY'
-          from pathlib import Path
-          import hashlib
-          import struct
-          import zlib
-          import zipfile
+          mkdir -p validation-logs
 
-          required = ["classes.dex"] + [f"classes{n}.dex" for n in range(2, 9)]
-
-          def validate_dex(name, data):
-              if len(data) < 112 or data[:4] != b"dex\n" or data[7] != 0:
-                  raise SystemExit(f"{name}: invalid DEX magic/header")
-              version = data[4:7]
-              if not version.isdigit():
-                  raise SystemExit(f"{name}: invalid DEX version")
-              checksum = struct.unpack_from("<I", data, 8)[0]
-              signature = data[12:32]
-              file_size, header_size, endian_tag = struct.unpack_from("<III", data, 32)
-              if file_size != len(data) or header_size != 112 or endian_tag != 0x12345678:
-                  raise SystemExit(f"{name}: invalid DEX size/header/endian")
-              if signature != hashlib.sha1(data[32:]).digest():
-                  raise SystemExit(f"{name}: SHA-1 mismatch")
-              if checksum != (zlib.adler32(data[12:]) & 0xffffffff):
-                  raise SystemExit(f"{name}: Adler32 mismatch")
-              count, offset = struct.unpack_from("<II", data, 56)
-              if count and (offset < 112 or offset + count * 4 > len(data)):
-                  raise SystemExit(f"{name}: string_ids table out of bounds")
-              print(f"PASS {name}: DEX {version.decode()}, checksums and header valid")
-
-          with zipfile.ZipFile("youtube-base.apk") as original, zipfile.ZipFile("youtube-autoscroll-unsigned.apk") as apk:
-              for archive, label in ((original, "base"), (apk, "patched")):
-                  bad = archive.testzip()
-                  if bad:
-                      raise SystemExit(f"{label}: corrupt ZIP entry {bad}")
-                  names = archive.namelist()
-                  if len(names) != len(set(names)):
-                      raise SystemExit(f"{label}: duplicate ZIP entries")
-              if not set(required).issubset(original.namelist()) or not set(required).issubset(apk.namelist()):
-                  raise SystemExit("Required multidex entries are missing")
-              for name in required:
-                  data = apk.read(name)
-                  validate_dex(name, data)
-                  if name != "classes6.dex" and data != original.read(name):
-                      raise SystemExit(f"{name}: unexpected modification")
-              if apk.read("classes6.dex") == original.read("classes6.dex"):
-                  raise SystemExit("classes6.dex was not modified")
-          print("PASS: only classes6.dex differs among DEX files")
-          PY
-
-          java -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o static-check-decoded >/dev/null
-          grep -F "com.google.android.youtub3" static-check-decoded/AndroidManifest.xml >/dev/null
-          grep -F "invoke-virtual {v0}, Lauqb;->ac()V" static-check-decoded/smali_classes6/auqa.smali >/dev/null
-          echo "PASS: manifest decode, package ID, and auto-next patch checks"
-
-      - name: Parallel manifest and Smali validation
-        run: |
-          set -euo pipefail
+          # 1) ZIP integrity, duplicate entries, all DEX headers and checksums.
           (
-            grep -F "package=\"com.google.android.youtub3\"" static-check-decoded/AndroidManifest.xml
-            echo "PASS manifest package"
-          ) > manifest-check.log 2>&1 & p1=$!
+            python - <<'PY'
+            from pathlib import Path
+            import hashlib, struct, zlib, zipfile
+
+            required = ["classes.dex"] + [f"classes{n}.dex" for n in range(2, 9)]
+            def validate_dex(name, data):
+                if len(data) < 112 or data[:4] != b"dex\\n" or data[7] != 0:
+                    raise SystemExit(f"{name}: invalid DEX magic/header")
+                version = data[4:7]
+                if not version.isdigit():
+                    raise SystemExit(f"{name}: invalid DEX version")
+                checksum = struct.unpack_from("<I", data, 8)[0]
+                signature = data[12:32]
+                file_size, header_size, endian_tag = struct.unpack_from("<III", data, 32)
+                if file_size != len(data) or header_size != 112 or endian_tag != 0x12345678:
+                    raise SystemExit(f"{name}: invalid DEX size/header/endian")
+                if signature != hashlib.sha1(data[32:]).digest():
+                    raise SystemExit(f"{name}: SHA-1 mismatch")
+                if checksum != (zlib.adler32(data[12:]) & 0xffffffff):
+                    raise SystemExit(f"{name}: Adler32 mismatch")
+                count, offset = struct.unpack_from("<II", data, 56)
+                if count and (offset < 112 or offset + count * 4 > len(data)):
+                    raise SystemExit(f"{name}: string_ids table out of bounds")
+                print(f"PASS {name}: DEX {version.decode()}, checksums and header valid")
+
+            with zipfile.ZipFile("youtube-base.apk") as original, zipfile.ZipFile("youtube-autoscroll-unsigned.apk") as apk:
+                for archive, label in ((original, "base"), (apk, "patched")):
+                    bad = archive.testzip()
+                    if bad:
+                        raise SystemExit(f"{label}: corrupt ZIP entry {bad}")
+                    names = archive.namelist()
+                    if len(names) != len(set(names)):
+                        raise SystemExit(f"{label}: duplicate ZIP entries")
+                if not set(required).issubset(original.namelist()) or not set(required).issubset(apk.namelist()):
+                    raise SystemExit("Required multidex entries are missing")
+                for name in required:
+                    data = apk.read(name)
+                    validate_dex(name, data)
+                    if name != "classes6.dex" and data != original.read(name):
+                        raise SystemExit(f"{name}: unexpected modification")
+                if apk.read("classes6.dex") == original.read("classes6.dex"):
+                    raise SystemExit("classes6.dex was not modified")
+            print("PASS: ZIP integrity and only classes6.dex changed")
+            PY
+          ) > validation-logs/dex.log 2>&1 &
+          p1=$!
+
+          # 2) Decode final unsigned APK and validate package manifest.
           (
-            grep -F "AUTO_NEXT_FALLBACK" static-check-decoded/smali_classes6/auqa.smali
-            grep -F "invoke-virtual {v0}, Lauqb;->ac()V" static-check-decoded/smali_classes6/auqa.smali
-            echo "PASS patched Smali fallback"
-          ) > smali-check.log 2>&1 & p2=$!
+            java -Xmx6g -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o static-check-decoded
+            grep -F 'package="com.google.android.youtub3"' static-check-decoded/AndroidManifest.xml
+            echo "PASS: decoded manifest package ID"
+          ) > validation-logs/manifest.log 2>&1 &
+          p2=$!
+
+          # 3) Independently decode final unsigned APK and validate executable Smali.
           (
-            grep -F "const/4 v2, 0x7" static-check-decoded/smali_classes6/auqa.smali
-            grep -F "if-nez v7, :auto_next_done" static-check-decoded/smali_classes6/auqa.smali
-            echo "PASS ENDED and duplicate-navigation guards"
-          ) > control-flow-check.log 2>&1 & p3=$!
+            java -Xmx6g -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o smali-check-decoded
+            f=smali-check-decoded/smali_classes6/auqa.smali
+            grep -F 'invoke-virtual {v0}, Lauqb;->ac()V' "$f"
+            grep -F 'const/4 v2, 0x7' "$f"
+            grep -F 'if-eqz v6, :auto_next_done' "$f"
+            grep -F 'if-nez v7, :auto_next_done' "$f"
+            echo "PASS: ENDED detection, duplicate-navigation guards and fallback call"
+          ) > validation-logs/smali.log 2>&1 &
+          p3=$!
+
           status=0
           wait "$p1" || status=1
           wait "$p2" || status=1
           wait "$p3" || status=1
-          cat manifest-check.log smali-check.log control-flow-check.log
+          for f in validation-logs/*.log; do
+            echo "===== $f ====="
+            cat "$f"
+          done
           test "$status" -eq 0
 
       - name: Locate Android SDK signing tools
