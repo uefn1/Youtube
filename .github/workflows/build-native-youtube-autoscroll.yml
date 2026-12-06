@@ -75,7 +75,7 @@ jobs:
           method = source[start:end]
 
           # The build always starts from the pristine, SHA256-verified base APK.
-          if ".locals 37" not in method or ".locals 38" in method:
+          if ".locals 37" not in method or ".locals 38" in method or ".locals 39" in method:
               raise SystemExit("Unexpected pristine Primes register layout")
           if 'const-string v36, "com.google.intelligence.sense.ambientmusic.history.functional"' not in method:
               raise SystemExit("Unexpected final Primes allowlist entry")
@@ -84,16 +84,18 @@ jobs:
           if "com.github.android.youtube" in method:
               raise SystemExit("Target package ID already exists; refusing duplicate patch")
 
-          method = method.replace(".locals 37", ".locals 38", 1)
+          method = method.replace(".locals 37", ".locals 39", 1)
           marker = '    const-string v36, "com.google.intelligence.sense.ambientmusic.history.functional"'
           method = method.replace(
               marker,
-              marker + '\n\n    const-string v37, "com.github.android.youtube"',
+              marker
+              + '\n\n    const-string v37, "com.github.android.youtube"'
+              + '\n\n    const-string v38, "com.google.android.youtube3"',
               1,
           )
           method = method.replace(
               "filled-new-array/range {v1 .. v36}, [Ljava/lang/String;",
-              "filled-new-array/range {v1 .. v37}, [Ljava/lang/String;",
+              "filled-new-array/range {v1 .. v38}, [Ljava/lang/String;",
               1,
           )
           path.write_text(source[:start] + method + source[end:])
@@ -102,10 +104,11 @@ jobs:
           p = check.find(".method public final a()Z")
           q = check.find(".end method", p)
           patched = check[p:q]
-          assert ".locals 38" in patched
+          assert ".locals 39" in patched
           assert 'const-string v37, "com.github.android.youtube"' in patched
-          assert "filled-new-array/range {v1 .. v37}, [Ljava/lang/String;" in patched
-          print("PASS: Primes allowlist accepts com.github.android.youtube.")
+          assert 'const-string v38, "com.google.android.youtube3"' in patched
+          assert "filled-new-array/range {v1 .. v38}, [Ljava/lang/String;" in patched
+          print("PASS: Primes allowlist accepts both observed package identifiers.")
           PY
 
       - name: Patch Shorts ENDED event with next-page fallback
