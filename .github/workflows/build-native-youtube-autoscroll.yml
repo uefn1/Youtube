@@ -49,6 +49,36 @@ jobs:
           java -Xmx6g -jar apktool.jar d -f youtube-base.apk -o decoded-youtube
           test -f decoded-youtube/smali_classes6/auqa.smali
 
+      - name: Diagnose Application and Primes initialization paths
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          root = Path("decoded-youtube")
+          targets = []
+          for path in root.rglob("*.smali"):
+              text = path.read_text(errors="replace")
+              if "YouTubeTikTokRoot_Application" in text and path.name.endswith("Application.smali"):
+                  targets.append(path)
+              if path.name == "aake.smali":
+                  print(f"\\n===== PRIMES TRACKER: {path} =====")
+                  lines = text.splitlines()
+                  for i, line in enumerate(lines):
+                      if ".method" in line and ("onActivityDestroyed" in line or " a(" in line):
+                          print("\\n".join(lines[max(0, i-3):min(len(lines), i+100)]))
+          if not targets:
+              for path in root.rglob("*.smali"):
+                  if path.name.endswith("Application.smali") and "YouTubeTikTokRoot_Application" in path.read_text(errors="replace"):
+                      targets.append(path)
+          for path in targets:
+              print(f"\\n===== APP APPLICATION CLASS: {path} =====")
+              lines = path.read_text(errors="replace").splitlines()
+              for i, line in enumerate(lines):
+                  if ".method" in line and (" onCreate(" in line or "onCreate()V" in line):
+                      print("\\n".join(lines[i:min(len(lines), i+260)]))
+          PY
+
       - name: Patch Shorts ENDED event with next-page fallback
         run: |
           set -euo pipefail
