@@ -95,9 +95,9 @@ func inspectArchives() error {
 		}
 		return dex, nil
 	}
-	original, err := checkZip(&base, "base")
+	original, err := checkZip(base, "base")
 	if err != nil { return err }
-	modified, err := checkZip(&out, "patched")
+	modified, err := checkZip(out, "patched")
 	if err != nil { return err }
 
 	changed := 0
