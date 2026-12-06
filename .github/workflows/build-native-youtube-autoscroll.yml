@@ -236,6 +236,64 @@ jobs:
           set -euo pipefail
           python scripts/rename_apk_package.py youtube-autoscroll-unsigned.apk
 
+      - name: Static validation of APK and all DEX files
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import struct
+          import zlib
+          import zipfile
+
+          required = ["classes.dex"] + [f"classes{n}.dex" for n in range(2, 9)]
+
+          def validate_dex(name, data):
+              if len(data) < 112 or data[:4] != b"dex\\n" or data[7] != 0:
+                  raise SystemExit(f"{name}: invalid DEX magic/header")
+              version = data[4:7]
+              if not version.isdigit():
+                  raise SystemExit(f"{name}: invalid DEX version")
+              checksum = struct.unpack_from("<I", data, 8)[0]
+              signature = data[12:32]
+              file_size, header_size, endian_tag = struct.unpack_from("<III", data, 32)
+              if file_size != len(data) or header_size != 112 or endian_tag != 0x12345678:
+                  raise SystemExit(f"{name}: invalid DEX size/header/endian")
+              if signature != hashlib.sha1(data[32:]).digest():
+                  raise SystemExit(f"{name}: SHA-1 mismatch")
+              if checksum != (zlib.adler32(data[12:]) & 0xffffffff):
+                  raise SystemExit(f"{name}: Adler32 mismatch")
+              count, offset = struct.unpack_from("<II", data, 56)
+              if count and (offset < 112 or offset + count * 4 > len(data)):
+                  raise SystemExit(f"{name}: string_ids table out of bounds")
+              print(f"PASS {name}: DEX {version.decode()}, checksums and header valid")
+
+          with zipfile.ZipFile("youtube-base.apk") as original, zipfile.ZipFile("youtube-autoscroll-unsigned.apk") as apk:
+              for archive, label in ((original, "base"), (apk, "patched")):
+                  bad = archive.testzip()
+                  if bad:
+                      raise SystemExit(f"{label}: corrupt ZIP entry {bad}")
+                  names = archive.namelist()
+                  if len(names) != len(set(names)):
+                      raise SystemExit(f"{label}: duplicate ZIP entries")
+              if not set(required).issubset(original.namelist()) or not set(required).issubset(apk.namelist()):
+                  raise SystemExit("Required multidex entries are missing")
+              for name in required:
+                  data = apk.read(name)
+                  validate_dex(name, data)
+                  if name != "classes6.dex" and data != original.read(name):
+                      raise SystemExit(f"{name}: unexpected modification")
+              if apk.read("classes6.dex") == original.read("classes6.dex"):
+                  raise SystemExit("classes6.dex was not modified")
+          print("PASS: only classes6.dex differs among DEX files")
+
+          java -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o static-check-decoded >/dev/null
+          grep -F "com.google.android.youtub3" static-check-decoded/AndroidManifest.xml >/dev/null
+          grep -F "AUTO_NEXT_FALLBACK" decoded-youtube/smali_classes6/auqa.smali >/dev/null
+          grep -F "invoke-virtual {v0}, Lauqb;->ac()V" decoded-youtube/smali_classes6/auqa.smali >/dev/null
+          echo "PASS: manifest decode, package ID, and auto-next patch checks"
+          PY
+
       - name: Locate Android SDK signing tools
         run: |
           set -euo pipefail
