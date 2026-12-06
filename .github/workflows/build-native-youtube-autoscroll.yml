@@ -1,4 +1,4 @@
-name: Build Native YouTube Auto-Next APK # package-rename-validation-fix
+name: Build Native YouTube Auto-Next APK # dex-safe-package-rename
 
 on:
   push:
