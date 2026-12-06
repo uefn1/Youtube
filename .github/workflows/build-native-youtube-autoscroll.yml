@@ -274,6 +274,9 @@ jobs:
 
       - name: Android 12 emulator install and launch smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub hosted runners may lack KVM; explicitly allow the emulator's TCG CPU fallback.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 31
           target: google_apis
