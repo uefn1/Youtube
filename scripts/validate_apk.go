@@ -200,7 +200,7 @@ func inspectManifest() error {
 	foundManifest, foundPackage := false, false
 	for _, s := range stringsInPool {
 		if s == "manifest" { foundManifest = true }
-		if s == "com.google.android.youtub3" { foundPackage = true }
+		if s == "com.github.android.youtube" { foundPackage = true }
 	}
 	if !foundManifest || !foundPackage {
 		return fmt.Errorf("binary manifest package string missing (manifest=%t package=%t)", foundManifest, foundPackage)
@@ -225,7 +225,7 @@ func inspectManifest() error {
 						nameIdx := binary.LittleEndian.Uint32(raw[a+4:a+8])
 						valueIdx := binary.LittleEndian.Uint32(raw[a+8:a+12])
 						if int(nameIdx) < len(stringsInPool) && stringsInPool[nameIdx] == "package" &&
-							int(valueIdx) < len(stringsInPool) && stringsInPool[valueIdx] == "com.google.android.youtub3" {
+							int(valueIdx) < len(stringsInPool) && stringsInPool[valueIdx] == "com.github.android.youtube" {
 							fmt.Println("PASS: binary manifest package ID (separate app)")
 							return nil
 						}
@@ -235,7 +235,7 @@ func inspectManifest() error {
 		}
 		pos += size
 	}
-	return fmt.Errorf("binary <manifest package> attribute is not com.google.android.youtub3")
+	return fmt.Errorf("binary <manifest package> attribute is not com.github.android.youtube")
 }
 
 func inspectSmali() error {
