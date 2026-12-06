@@ -98,6 +98,25 @@ jobs:
               "filled-new-array/range {v1 .. v38}, [Ljava/lang/String;",
               1,
           )
+
+          # Do not rely only on the collection-backed allowlist. Short-circuit
+          # this Primes safety check for this renamed package before building it.
+          guard = (
+              "    iget-object v0, p0, Laald;->a:Ljava/lang/Object;\\n"
+              '    const-string v1, "com.github.android.youtube"\\n'
+              "    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z\\n"
+              "    move-result v0\\n"
+              "    if-eqz v0, :primes_allowlist_original\\n"
+              "    const/4 v0, 0x1\\n"
+              "    return v0\\n"
+              "    :primes_allowlist_original\\n"
+          )
+          if ":primes_allowlist_original" in method:
+              raise SystemExit("Primes bypass marker already exists")
+          locals_marker = ".locals 39\\n"
+          if method.count(locals_marker) != 1:
+              raise SystemExit("Could not locate patched Primes register declaration")
+          method = method.replace(locals_marker, locals_marker + guard, 1)
           path.write_text(source[:start] + method + source[end:])
 
           check = path.read_text()
