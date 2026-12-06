@@ -73,35 +73,38 @@ jobs:
               raise SystemExit("Primes package allowlist method end not found")
           method = source[start:end + len(".end method")]
 
-          if "com.google.android.youtub3" in method:
-              raise SystemExit("Modified package is already present in Primes allowlist")
-          if method.count(".locals 37") != 1:
+          if "com.google.android.youtub3" in method or "com.google.android.youtube3" in method:
+              raise SystemExit("One or both custom package IDs are already present in Primes allowlist")
+          if method.count(".locals 38") != 1:
               raise SystemExit("Unexpected Primes allowlist register layout")
           if method.count('const-string v36, "com.google.intelligence.sense.ambientmusic.history.functional"') != 1:
               raise SystemExit("Could not find final package allowlist entry")
-          if method.count("filled-new-array/range {v1 .. v36}, [Ljava/lang/String;") != 1:
+          if method.count('const-string v37, "com.google.android.youtub3"') != 1:
+              raise SystemExit("Could not find #29 package allowlist entry")
+          if method.count("filled-new-array/range {v1 .. v37}, [Ljava/lang/String;") != 1:
               raise SystemExit("Unexpected Primes package allowlist array layout")
 
-          method = method.replace(".locals 37", ".locals 38", 1)
+          method = method.replace(".locals 38", ".locals 39", 1)
           method = method.replace(
-              'const-string v36, "com.google.intelligence.sense.ambientmusic.history.functional"',
-              'const-string v36, "com.google.intelligence.sense.ambientmusic.history.functional"\n\n'
-              '    const-string v37, "com.google.android.youtub3"',
+              'const-string v37, "com.google.android.youtub3"',
+              'const-string v37, "com.google.android.youtub3"\n\n'
+              '    const-string v38, "com.google.android.youtube3"',
               1,
           )
           method = method.replace(
-              "filled-new-array/range {v1 .. v36}, [Ljava/lang/String;",
               "filled-new-array/range {v1 .. v37}, [Ljava/lang/String;",
+              "filled-new-array/range {v1 .. v38}, [Ljava/lang/String;",
               1,
           )
           path.write_text(source[:start] + method + source[end + len(".end method"):])
 
           check = path.read_text()
           patched = check[check.find(".method public final a()Z"):check.find(".end method", check.find(".method public final a()Z"))]
-          assert ".locals 38" in patched
+          assert ".locals 39" in patched
           assert 'const-string v37, "com.google.android.youtub3"' in patched
-          assert "filled-new-array/range {v1 .. v37}, [Ljava/lang/String;" in patched
-          print("Patched Primes package allowlist: com.google.android.youtub3 is now an accepted package.")
+          assert 'const-string v38, "com.google.android.youtube3"' in patched
+          assert "filled-new-array/range {v1 .. v38}, [Ljava/lang/String;" in patched
+          print("Patched Primes package allowlist: both custom package IDs are accepted.")
           PY
 
       - name: Patch Shorts ENDED event with next-page fallback
