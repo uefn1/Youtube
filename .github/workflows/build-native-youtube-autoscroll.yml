@@ -284,8 +284,8 @@ jobs:
           profile: pixel_2
           disable-animations: true
           disable-spellchecker: true
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-boot-timeout: 1800
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-snapshot-save
           script: |
             set -euo pipefail
             adb wait-for-device
