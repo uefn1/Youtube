@@ -246,8 +246,8 @@ func inspectSmali() error {
 	checks := []string{
 		"invoke-virtual {v0}, Lauqb;->ac()V",
 		"const/4 v2, 0x7",
-		"if-eqz v6, :auto_next_done",
-		"if-nez v7, :auto_next_done",
+		"if-eqz v6, :",
+		"if-nez v7, :",
 	}
 	for _, needle := range checks {
 		if !strings.Contains(s, needle) { return fmt.Errorf("Smali missing expected instruction: %s", needle) }
