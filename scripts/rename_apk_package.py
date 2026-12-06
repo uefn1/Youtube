@@ -192,8 +192,8 @@ def main(apk_path):
         ]
         if NEW not in manifest_values:
             raise SystemExit("New package ID missing from binary manifest")
-        if OLD not in manifest_values:
-            raise SystemExit("Component class names were unexpectedly modified")
+        if not any(value.startswith(OLD + ".") for value in manifest_values):
+            raise SystemExit("Original component class names were not preserved")
         for authority in (
             "fileprovider", "SuggestionProvider", "chime_sdk_file_provider",
             "photopicker_images", "lifecycle-trojan"
