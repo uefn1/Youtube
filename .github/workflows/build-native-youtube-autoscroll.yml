@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/build-native-youtube-autoscroll.yml"
       - "scripts/validate_apk.go"
+      - "scripts/rename_apk_package.py"
   workflow_dispatch:
 
 permissions:
@@ -208,10 +209,12 @@ jobs:
           PY
           test -s youtube-autoscroll-unsigned.apk
 
-      - name: Preserve the official package ID for Google lifecycle initialization
+      - name: Rename package for side-by-side installation
         run: |
           set -euo pipefail
-          echo "Package ID remains com.google.android.youtube; no manifest/package renaming is performed."
+          python scripts/rename_apk_package.py youtube-autoscroll-unsigned.apk
+          echo "Modified package ID: com.google.android.youtub3"
+          echo "DEX files remain untouched by package renaming."
 
       - name: Run concurrent Go APK validation
         run: |
@@ -250,7 +253,7 @@ jobs:
           test -s youtube-autoscroll.apk
           unzip -t youtube-autoscroll.apk >/dev/null
           "$AAPT" dump badging youtube-autoscroll.apk | head -n 10
-          "$AAPT" dump badging youtube-autoscroll.apk | grep -F "package: name='com.google.android.youtube'"
+          "$AAPT" dump badging youtube-autoscroll.apk | grep -F "package: name='com.google.android.youtub3'"
           sha256sum youtube-autoscroll.apk
           ls -lh youtube-autoscroll.apk
 
@@ -272,9 +275,10 @@ jobs:
 
             Shorts state id 7 (ENDED) invokes the native next-Shorts transition if the existing CPN/watch-next navigation did not already run.
 
-            Package: com.google.android.youtube (same application ID as official YouTube).
+            Package: com.google.android.youtub3 (separate application ID; can coexist with official YouTube).
             This APK is re-signed with a generated personal key, not Google's official key.
-            Uninstall/disable the official YouTube app before installing this APK because its signing certificate differs.
+            The original YouTube app is not modified or removed.
+            The signing key is not included in the release; a later build with a new key will require uninstalling this build first.
             The signing key is not included in the release; a later build with a new key will require uninstalling this build first.
           files: youtube-autoscroll.apk
         env:
