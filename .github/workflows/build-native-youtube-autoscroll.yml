@@ -205,10 +205,13 @@ jobs:
             -o smali.jar
           java -jar smali.jar assemble --help >/dev/null
 
-      - name: Assemble patched classes6.dex
+      - name: Assemble patched classes2.dex and classes6.dex
         run: |
           set -euo pipefail
+          # Primes allowlist is in classes2; Shorts ENDED handler is in classes6.
+          java -Xmx4g -jar smali.jar assemble --api 30 decoded-youtube/smali_classes2 -o classes2-patched.dex
           java -Xmx4g -jar smali.jar assemble --api 30 decoded-youtube/smali_classes6 -o classes6-patched.dex
+          test -s classes2-patched.dex
           test -s classes6-patched.dex
 
       - name: Replace only classes6.dex while preserving original APK entries
@@ -220,7 +223,10 @@ jobs:
           import zipfile
 
           source = Path("youtube-base.apk")
-          replacement = Path("classes6-patched.dex").read_bytes()
+          replacements = {
+              "classes2.dex": Path("classes2-patched.dex").read_bytes(),
+              "classes6.dex": Path("classes6-patched.dex").read_bytes(),
+          }
           output = Path("youtube-autoscroll-unsigned.apk")
           required = {"classes.dex", "classes2.dex", "classes3.dex", "classes4.dex",
                       "classes5.dex", "classes6.dex", "classes7.dex", "classes8.dex"}
@@ -230,9 +236,9 @@ jobs:
               missing = required - names
               if missing:
                   raise SystemExit(f"Base APK missing dex entries: {sorted(missing)}")
-              original_dex = original.read("classes6.dex")
-              if original_dex == replacement:
-                  raise SystemExit("Assembled classes6.dex is unexpectedly unchanged")
+              for name, replacement in replacements.items():
+                  if original.read(name) == replacement:
+                      raise SystemExit(f"Assembled {name} is unexpectedly unchanged")
 
               with zipfile.ZipFile(output, "w", allowZip64=True) as rebuilt:
                   for entry in original.infolist():
@@ -244,8 +250,8 @@ jobs:
                       ):
                           continue
 
-                      if name == "classes6.dex":
-                          rebuilt.writestr(entry, replacement)
+                      if name in replacements:
+                          rebuilt.writestr(entry, replacements[name])
                       else:
                           with original.open(entry, "r") as src, rebuilt.open(entry, "w") as dst:
                               shutil.copyfileobj(src, dst, length=1024 * 1024)
@@ -257,9 +263,10 @@ jobs:
               final_names = set(rebuilt.namelist())
               if not required.issubset(final_names):
                   raise SystemExit("One or more original DEX entries were lost")
-              if rebuilt.read("classes6.dex") != replacement:
-                  raise SystemExit("Patched classes6.dex was not written")
-          print(f"Created {output} by replacing only classes6.dex ({len(replacement)} bytes).")
+              for name, replacement in replacements.items():
+                  if rebuilt.read(name) != replacement:
+                      raise SystemExit(f"Patched {name} was not written")
+          print("Created unsigned APK with patched classes2.dex and classes6.dex.")
           PY
           test -s youtube-autoscroll-unsigned.apk
 
