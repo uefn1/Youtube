@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 	"sync"
 )
 
@@ -127,14 +128,114 @@ func decodeAPK() error {
 	return nil
 }
 
-func inspectManifest() error {
-	b, err := os.ReadFile(filepath.Join(decodedDir, "AndroidManifest.xml"))
-	if err != nil { return err }
-	if !bytes.Contains(b, []byte(`package="com.google.android.youtub3"`)) {
-		return fmt.Errorf("manifest package ID mismatch")
+func readAXMLStrings(data []byte) ([]string, error) {
+	if len(data) < 8 || binary.LittleEndian.Uint16(data[:2]) != 0x0003 {
+		return nil, fmt.Errorf("invalid binary AndroidManifest.xml")
 	}
-	fmt.Println("PASS: decoded manifest package ID")
-	return nil
+	for pos := 8; pos+8 <= len(data); {
+		typ := binary.LittleEndian.Uint16(data[pos:pos+2])
+		header := int(binary.LittleEndian.Uint16(data[pos+2:pos+4]))
+		size := int(binary.LittleEndian.Uint32(data[pos+4:pos+8]))
+		if size < 8 || pos+size > len(data) { return nil, fmt.Errorf("invalid AXML chunk") }
+		if typ == 0x0001 {
+			if header < 28 { return nil, fmt.Errorf("invalid string pool header") }
+			count := int(binary.LittleEndian.Uint32(data[pos+8:pos+12]))
+			flags := binary.LittleEndian.Uint32(data[pos+16:pos+20])
+			stringsStart := int(binary.LittleEndian.Uint32(data[pos+20:pos+24]))
+			if count < 0 || pos+header+count*4 > pos+size || stringsStart >= size {
+				return nil, fmt.Errorf("invalid string pool bounds")
+			}
+			out := make([]string, count)
+			for i := 0; i < count; i++ {
+				rel := int(binary.LittleEndian.Uint32(data[pos+header+i*4:]))
+				cur := pos + stringsStart + rel
+				if cur < pos || cur >= pos+size { return nil, fmt.Errorf("invalid string offset") }
+				if flags&0x100 != 0 {
+					_, cur = readULEB(data, cur)
+					n, next := readULEB(data, cur); cur = next
+					if n < 0 || cur+n > pos+size { return nil, fmt.Errorf("invalid UTF-8 string") }
+					out[i] = string(data[cur:cur+n])
+				} else {
+					n, next := readAXML16(data, cur); cur = next
+					if n&0x8000 != 0 {
+						n = ((n & 0x7fff) << 16)
+						lo, next := readAXML16(data, cur); cur = next; n |= lo
+					}
+					if n < 0 || cur+n*2 > pos+size { return nil, fmt.Errorf("invalid UTF-16 string") }
+					u := make([]uint16, n)
+					for j := range u { u[j] = binary.LittleEndian.Uint16(data[cur+j*2:]) }
+					out[i] = string(utf16.Decode(u))
+				}
+			}
+			return out, nil
+		}
+		pos += size
+	}
+	return nil, fmt.Errorf("AndroidManifest string pool not found")
+}
+
+func readAXML16(b []byte, pos int) (int, int) {
+	return int(binary.LittleEndian.Uint16(b[pos:pos+2])), pos+2
+}
+func readULEB(b []byte, pos int) (int, int) {
+	v, shift := 0, 0
+	for {
+		x := int(b[pos]); pos++
+		v |= (x & 0x7f) << shift
+		if x&0x80 == 0 { return v, pos }
+		shift += 7
+	}
+}
+
+func inspectManifest() error {
+	z, err := zip.OpenReader(patchedAPK)
+	if err != nil { return err }
+	defer z.Close()
+	raw, err := readEntry(z, "AndroidManifest.xml")
+	if err != nil { return err }
+	// Validate the actual binary manifest. Apktool may normalize its decoded
+	// package using apktool.yml metadata, so decoded XML is not authoritative.
+	stringsInPool, err := readAXMLStrings(raw)
+	if err != nil { return err }
+	foundManifest, foundPackage := false, false
+	for _, s := range stringsInPool {
+		if s == "manifest" { foundManifest = true }
+		if s == "com.google.android.youtub3" { foundPackage = true }
+	}
+	if !foundManifest || !foundPackage {
+		return fmt.Errorf("binary manifest package string missing (manifest=%t package=%t)", foundManifest, foundPackage)
+	}
+	// Confirm the exact package attribute belongs to the <manifest> start tag.
+	for pos := 8; pos+16 <= len(raw); {
+		typ := binary.LittleEndian.Uint16(raw[pos:pos+2])
+		size := int(binary.LittleEndian.Uint32(raw[pos+4:pos+8]))
+		if size < 8 || pos+size > len(raw) { return fmt.Errorf("invalid AXML chunk bounds") }
+		if typ == 0x0102 {
+			ext := pos+16
+			if ext+20 <= pos+size {
+				tagIdx := binary.LittleEndian.Uint32(raw[ext+4:ext+8])
+				if int(tagIdx) < len(stringsInPool) && stringsInPool[tagIdx] == "manifest" {
+					attrStart := int(binary.LittleEndian.Uint16(raw[ext+8:ext+10]))
+					attrSize := int(binary.LittleEndian.Uint16(raw[ext+10:ext+12]))
+					attrCount := int(binary.LittleEndian.Uint16(raw[ext+12:ext+14]))
+					base := ext+attrStart
+					for i:=0; i<attrCount; i++ {
+						a := base+i*attrSize
+						if attrSize < 20 || a+20 > pos+size { return fmt.Errorf("invalid manifest attribute") }
+						nameIdx := binary.LittleEndian.Uint32(raw[a+4:a+8])
+						valueIdx := binary.LittleEndian.Uint32(raw[a+8:a+12])
+						if int(nameIdx) < len(stringsInPool) && stringsInPool[nameIdx] == "package" &&
+							int(valueIdx) < len(stringsInPool) && stringsInPool[valueIdx] == "com.google.android.youtub3" {
+							fmt.Println("PASS: binary manifest package ID")
+							return nil
+						}
+					}
+				}
+			}
+		}
+		pos += size
+	}
+	return fmt.Errorf("binary <manifest package> attribute is not com.google.android.youtub3")
 }
 
 func inspectSmali() error {
