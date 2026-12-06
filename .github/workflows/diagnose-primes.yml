@@ -33,6 +33,14 @@ jobs:
           java -Xmx6g -jar apktool.jar d -f youtube-base.apk -o decoded
           mkdir -p diagnosis
           cp decoded/AndroidManifest.xml diagnosis/AndroidManifest.xml
+          cp decoded/smali_classes3/azsm.smali diagnosis/azsm-application-class.smali
+          sed -n '67260,67350p' decoded/smali/ids.smali > diagnosis/primes-registration-ids.txt
+          find decoded -type f -name '*.smali' -exec grep -l '^.class .*Laald;' {} + > diagnosis/laald-class-files.txt || true
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            cp "$f" "diagnosis/$(basename "$f")"
+          done < diagnosis/laald-class-files.txt
+          grep -R -n -F 'YouTubeTikTokRoot_Application' decoded --include='*.smali' > diagnosis/youtube-application-references.txt || true
           grep -n -E '<application|android:name=|android:process=' decoded/AndroidManifest.xml > diagnosis/manifest-application.txt || true
           find decoded -type f -name '*aake*.smali' -print > diagnosis/aake-files.txt
           while IFS= read -r f; do
