@@ -294,6 +294,30 @@ jobs:
           grep -F "invoke-virtual {v0}, Lauqb;->ac()V" static-check-decoded/smali_classes6/auqa.smali >/dev/null
           echo "PASS: manifest decode, package ID, and auto-next patch checks"
 
+      - name: Parallel manifest and Smali validation
+        run: |
+          set -euo pipefail
+          (
+            grep -F "package=\"com.google.android.youtub3\"" static-check-decoded/AndroidManifest.xml
+            echo "PASS manifest package"
+          ) > manifest-check.log 2>&1 & p1=$!
+          (
+            grep -F "AUTO_NEXT_FALLBACK" static-check-decoded/smali_classes6/auqa.smali
+            grep -F "invoke-virtual {v0}, Lauqb;->ac()V" static-check-decoded/smali_classes6/auqa.smali
+            echo "PASS patched Smali fallback"
+          ) > smali-check.log 2>&1 & p2=$!
+          (
+            grep -F "const/4 v2, 0x7" static-check-decoded/smali_classes6/auqa.smali
+            grep -F "if-nez v7, :auto_next_done" static-check-decoded/smali_classes6/auqa.smali
+            echo "PASS ENDED and duplicate-navigation guards"
+          ) > control-flow-check.log 2>&1 & p3=$!
+          status=0
+          wait "$p1" || status=1
+          wait "$p2" || status=1
+          wait "$p3" || status=1
+          cat manifest-check.log smali-check.log control-flow-check.log
+          test "$status" -eq 0
+
       - name: Locate Android SDK signing tools
         run: |
           set -euo pipefail
