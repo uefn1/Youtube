@@ -4,7 +4,7 @@ import zipfile
 from pathlib import Path
 
 OLD = "com.google.android.youtube"
-NEW = "com.google.android.youtub3"
+NEW = "com.github.android.youtube"
 assert len(OLD.encode()) == len(NEW.encode())
 
 
