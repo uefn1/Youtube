@@ -245,6 +245,9 @@ func inspectSmali() error {
 	primes := string(primesBytes)
 	for _, needle := range []string{
 		`const-string v37, "com.github.android.youtube"`,
+		`const-string v1, "com.github.android.youtube"`,
+		"if-eqz v0, :primes_allowlist_original",
+		":primes_allowlist_original",
 		"filled-new-array/range {v1 .. v38}, [Ljava/lang/String;",
 	} {
 		if !strings.Contains(primes, needle) {
