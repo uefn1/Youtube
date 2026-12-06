@@ -272,6 +272,36 @@ jobs:
           sha256sum youtube-autoscroll.apk
           ls -lh youtube-autoscroll.apk
 
+      - name: Android 12 emulator install and launch smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            set -euo pipefail
+            adb wait-for-device
+            adb shell getprop ro.build.version.release
+            adb install -r youtube-autoscroll.apk
+            adb logcat -c
+            adb shell am force-stop com.google.android.youtub3
+            adb shell monkey -p com.google.android.youtub3 1
+            sleep 30
+            if ! adb shell pidof com.google.android.youtub3 >/dev/null; then
+              echo "FAIL: app process exited after launch"
+              adb logcat -d -v time | tail -n 1500
+              exit 1
+            fi
+            if adb logcat -d -v time | grep -E "FATAL EXCEPTION|Unable to instantiate application|ClassNotFoundException|Process: com\\.google\\.android\\.youtub3"; then
+              echo "FAIL: fatal Android runtime error detected"
+              adb logcat -d -v time | tail -n 1500
+              exit 1
+            fi
+            echo "PASS: APK installed and remained running for 30 seconds on Android 12 emulator."
+
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
