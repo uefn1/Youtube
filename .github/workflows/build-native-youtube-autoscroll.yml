@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-native-youtube-autoscroll.yml"
+      - "scripts/validate_apk.go"
   workflow_dispatch:
 
 permissions:
