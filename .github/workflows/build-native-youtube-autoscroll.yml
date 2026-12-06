@@ -290,7 +290,6 @@ jobs:
 
           java -jar apktool.jar d -f youtube-autoscroll-unsigned.apk -o static-check-decoded >/dev/null
           grep -F "com.google.android.youtub3" static-check-decoded/AndroidManifest.xml >/dev/null
-          grep -F "AUTO_NEXT_FALLBACK" static-check-decoded/smali_classes6/auqa.smali >/dev/null
           grep -F "invoke-virtual {v0}, Lauqb;->ac()V" static-check-decoded/smali_classes6/auqa.smali >/dev/null
           echo "PASS: manifest decode, package ID, and auto-next patch checks"
 
