@@ -110,11 +110,11 @@ func inspectArchives() error {
 		if !ok1 || !ok2 { return fmt.Errorf("required multidex entry missing: %s", name) }
 		if err := validateDEX(name, dst); err != nil { return err }
 		if !bytes.Equal(src, dst) {
-			if name != "classes6.dex" { return fmt.Errorf("unexpected DEX modification: %s", name) }
+			if name != "classes2.dex" && name != "classes6.dex" { return fmt.Errorf("unexpected DEX modification: %s", name) }
 			changed++
 		}
 	}
-	if changed != 1 { return fmt.Errorf("expected only classes6.dex to change; changed=%d", changed) }
+	if changed != 2 { return fmt.Errorf("expected classes2.dex and classes6.dex to change; changed=%d", changed) }
 	fmt.Println("PASS: ZIP CRC, duplicate entries, all 8 DEX headers/checksums, DEX byte comparison")
 	return nil
 }
@@ -239,6 +239,18 @@ func inspectManifest() error {
 }
 
 func inspectSmali() error {
+	primesPath := filepath.Join(decodedDir, "smali_classes2", "aald.smali")
+	primesBytes, err := os.ReadFile(primesPath)
+	if err != nil { return err }
+	primes := string(primesBytes)
+	for _, needle := range []string{
+		`const-string v37, "com.github.android.youtube"`,
+		"filled-new-array/range {v1 .. v38}, [Ljava/lang/String;",
+	} {
+		if !strings.Contains(primes, needle) {
+			return fmt.Errorf("Primes allowlist patch missing from classes2.dex source: %s", needle)
+		}
+	}
 	p := filepath.Join(decodedDir, "smali_classes6", "auqa.smali")
 	b, err := os.ReadFile(p)
 	if err != nil { return err }
@@ -252,7 +264,7 @@ func inspectSmali() error {
 	for _, needle := range checks {
 		if !strings.Contains(s, needle) { return fmt.Errorf("Smali missing expected instruction: %s", needle) }
 	}
-	fmt.Println("PASS: ENDED detection, navigation guards, fallback call")
+	fmt.Println("PASS: Primes allowlist in classes2.dex; ENDED detection and fallback in classes6.dex")
 	return nil
 }
 
