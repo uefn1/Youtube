@@ -77,18 +77,23 @@ func inspectArchives() error {
 
 	checkZip := func(z *zip.ReadCloser, label string) (map[string][]byte, error) {
 		seen := map[string]bool{}
-		entries := map[string][]byte{}
+		dex := map[string][]byte{}
 		for _, f := range z.File {
 			if seen[f.Name] { return nil, fmt.Errorf("%s: duplicate ZIP entry %s", label, f.Name) }
 			seen[f.Name] = true
 			r, e := f.Open()
 			if e != nil { return nil, e }
-			data, e := io.ReadAll(r)
+			var data []byte
+			if strings.HasPrefix(f.Name, "classes") && strings.HasSuffix(f.Name, ".dex") {
+				data, e = io.ReadAll(r)
+			} else {
+				_, e = io.Copy(io.Discard, r)
+			}
 			r.Close()
 			if e != nil { return nil, fmt.Errorf("%s: %s: %w", label, f.Name, e) }
-			entries[f.Name] = data // Reading each entry verifies its CRC.
+			if data != nil { dex[f.Name] = data }
 		}
-		return entries, nil
+		return dex, nil
 	}
 	original, err := checkZip(&base, "base")
 	if err != nil { return err }
