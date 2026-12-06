@@ -1,0 +1,65 @@
+name: Diagnose YouTube Primes lifecycle crash
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-primes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download verified base APK
+        env:
+          APK_URL: https://github.com/uefn1/Youtube/releases/download/APK/youtube-21-49-124.apk
+          EXPECTED_SHA256: 57ee5cb287dc7080ec93063e97cb6484d0bcfb177e74cb31ef9bda44d47ab45f
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors "$APK_URL" -o youtube-base.apk
+          echo "$EXPECTED_SHA256  youtube-base.apk" | sha256sum --check
+
+      - name: Decode and inspect Application and Primes
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors \
+            https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar \
+            -o apktool.jar
+          java -Xmx6g -jar apktool.jar d -f youtube-base.apk -o decoded
+          mkdir -p diagnosis
+          cp decoded/AndroidManifest.xml diagnosis/AndroidManifest.xml
+          grep -n -E '<application|android:name=|android:process=' decoded/AndroidManifest.xml > diagnosis/manifest-application.txt || true
+          find decoded -type f -name '*aake*.smali' -print > diagnosis/aake-files.txt
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            mkdir -p "diagnosis/$(dirname "$f")"
+            cp "$f" "diagnosis/$f"
+          done < diagnosis/aake-files.txt
+          grep -R -n -E 'Primes did not observe lifecycle events|onActivityDestroyed|Application#onCreate|aake' decoded --include='*.smali' > diagnosis/primes-references.txt || true
+          grep -R -l -E '^\.super Landroid/app/Application;|^\.super L[^;]*Application;' decoded --include='*.smali' > diagnosis/application-classes.txt || true
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            echo "===== $f =====" >> diagnosis/application-oncreate.txt
+            grep -n -A100 -B10 -E '^\.method .*onCreate\(\)V|^\.method .*onCreate\(Landroid/os/Bundle;\)V' "$f" >> diagnosis/application-oncreate.txt || true
+          done < diagnosis/application-classes.txt
+          echo "=== Manifest application declaration ==="
+          cat diagnosis/manifest-application.txt
+          echo "=== Primes references (first 300 lines) ==="
+          head -n 300 diagnosis/primes-references.txt
+          echo "=== Application classes ==="
+          cat diagnosis/application-classes.txt
+          echo "=== aake files ==="
+          cat diagnosis/aake-files.txt
+
+      - name: Upload diagnosis
+        uses: actions/upload-artifact@v4
+        with:
+          name: primes-lifecycle-diagnosis
+          path: diagnosis/
+          if-no-files-found: error
+          retention-days: 14
